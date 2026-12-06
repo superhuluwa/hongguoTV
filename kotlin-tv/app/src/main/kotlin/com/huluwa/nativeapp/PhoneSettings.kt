@@ -176,7 +176,8 @@ class PhoneSettings(private val activity: MainActivity) {
     }
 
     private fun row(label: String, value: String? = null, provider: (() -> String?)? = null,
-        valueColor: Int = secondaryColor, actionColor: Int? = null, onClick: (() -> Unit)? = null): LinearLayout {
+        valueColor: Int = secondaryColor, actionColor: Int? = null, valueBindings: MutableList<Binding> = bindings,
+        onClick: (() -> Unit)? = null): LinearLayout {
         val line = baseRow(onClick)
         line.addView(text(label, color = actionColor ?: PortraitStyle.text).apply {
             maxLines = 2
@@ -189,13 +190,13 @@ class PhoneSettings(private val activity: MainActivity) {
                 ellipsize = TextUtils.TruncateAt.END
             }
             line.addView(current, lp(-2, -2).apply { leftMargin = dp(10) })
-            provider?.let { bindings += Binding(it, current) }
+            provider?.let { valueBindings += Binding(it, current) }
         }
         if (onClick != null && actionColor == null) line.addView(chevron(), lp(dp(12), dp(17)).apply { leftMargin = dp(8) })
         return line
     }
 
-    private fun toggleRow(label: String, provider: () -> Boolean, onClick: () -> Unit): LinearLayout {
+    private fun toggleRow(label: String, provider: () -> Boolean, track: Boolean = true, onClick: () -> Unit): LinearLayout {
         val toggle = PhoneSettingsSwitch(activity).apply {
             isChecked = provider()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -206,7 +207,7 @@ class PhoneSettings(private val activity: MainActivity) {
                 }
             }
         }
-        toggles += ToggleBinding(provider, toggle)
+        if (track) toggles += ToggleBinding(provider, toggle)
         return baseRow { toggle.performClick() }.apply {
             setPadding(dp(16), dp(6), dp(14), dp(6))
             addView(text(label).apply { maxLines = 2 }, lp(0, -2).apply { weight = 1f; rightMargin = dp(12) })
@@ -273,10 +274,11 @@ class PhoneSettings(private val activity: MainActivity) {
     }
 
     private fun playbackSection(parent: LinearLayout) {
-        section(parent, "播放与观看") { group ->
+        section(parent, "播放设置") { group ->
             addRow(group, row("默认清晰度", "${library.maxQuality}P", { "${library.maxQuality}P" }) { activity.phoneQualityPicker() })
             addRow(group, row("默认倍速", PlaybackSpeed.label(library.playbackSpeed), { PlaybackSpeed.label(library.playbackSpeed) }) { activity.phoneSpeedPicker() })
             addRow(group, row("画面模式", library.frameMode.label, { library.frameMode.label }) { activity.phoneFramePicker() })
+            addRow(group, row("横屏手势设置", onClick = ::showLandscapeGestures))
             addRow(group, toggleRow("自动连播", { library.autoNext }) {
                 library.autoNext = !library.autoNext
                 activity.phoneRefreshSettingsValues()
@@ -295,6 +297,25 @@ class PhoneSettings(private val activity: MainActivity) {
                 activity.phoneRefreshSettingsValues()
             })
         }
+    }
+
+    private fun showLandscapeGestures() {
+        val group = card()
+        val choices = LandscapeGestures.Action.entries
+        val values = mutableListOf<Binding>()
+        for (left in listOf(true, false)) {
+            val title = if (left) "左侧上下滑动" else "右侧上下滑动"
+            val value = { LandscapeGestures.action(left).label }
+            addRow(group, row(title, value(), value, valueBindings = values) {
+                PhoneDialog.choose(activity, title, choices.map { it.label },
+                    onChoice = { index ->
+                        LandscapeGestures.setAction(left, choices[index])
+                        values.forEach { it.view.text = it.provider() }
+                    }, focusIndex = choices.indexOf(LandscapeGestures.action(left))).show()
+            })
+        }
+        addRow(group, toggleRow("横滑调进度", { LandscapeGestures.seekEnabled }, track = false, onClick = LandscapeGestures::toggleSeek))
+        PhoneDialog.sheet(activity, "横屏手势设置", content = group).show()
     }
 
     private fun phoneAppearanceLabel() = PortraitStyle.appearance.label

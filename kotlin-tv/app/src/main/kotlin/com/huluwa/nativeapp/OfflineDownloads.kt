@@ -23,11 +23,14 @@ class OfflineDownloads private constructor(context: Context) {
         val series: Series, val episodeIds: List<String>, val selected: Set<String>,
         val downloaded: List<Episode> = emptyList(), val running: Boolean = false,
         val transfers: List<Transfer> = emptyList(), val message: String = "",
+        /** 最近一次失败的分集及原因；用于跨重启展示和单集重试。 */
+        val failures: Map<String, String> = emptyMap(),
         /** 最后一次开始缓存或收到下载进度的时刻，列表按它倒序，新下载的排在最前。 */
         val updatedAt: Long = System.currentTimeMillis(),
     ) {
         val size get() = downloaded.sumOf { it.size }
         val pending get() = selected - downloaded.map { it.id }.toSet()
+        val failed get() = pending.filter { it in failures.keys }.toSet()
         val progress: Int get() {
             if (selected.isEmpty()) return 0
             val done = downloaded.map { it.id }.toSet()
@@ -38,7 +41,7 @@ class OfflineDownloads private constructor(context: Context) {
         }
     }
     private data class Key(val seriesId: String, val episodeId: String)
-    private class Run {
+    private class Run(var targets: Set<String>? = null) {
         val attempted = mutableSetOf<String>()
         val failures = linkedMapOf<String, String>()
     }
@@ -105,6 +108,19 @@ class OfflineDownloads private constructor(context: Context) {
         if (!loaded) return@execute
         startInternal(detail, selected)
     }
+    fun retryEpisode(seriesId: String, episodeId: String) = control.execute {
+        if (!loaded) return@execute
+        val item = records[seriesId] ?: return@execute
+        if (episodeId !in item.failed || runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }) return@execute
+        launch(seriesId, setOf(episodeId))
+    }
+    fun retryFailed(seriesId: String) = control.execute {
+        if (!loaded) return@execute
+        val item = records[seriesId] ?: return@execute
+        val failed = item.failed
+        if (failed.isEmpty() || runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }) return@execute
+        launch(seriesId, failed)
+    }
     private fun startInternal(detail: Detail, selected: Set<String>) {
         val id = detail.series.id
         if (id in removing) {
@@ -116,10 +132,11 @@ class OfflineDownloads private constructor(context: Context) {
         val old = records[id]
         // 同一剧继续缓存保留最初的分集顺序和在途任务，只追加新目标。
         val ids = (old?.episodeIds.orEmpty() + detail.episodes).distinct()
-        val targets = old?.selected.orEmpty() + selected.filter { it in ids }
-        // 刷新时间，让刚发起缓存的剧排到列表最前。
+        val selectedIds = selected.filter { it in ids }.toSet()
+        val targets = old?.selected.orEmpty() + selectedIds
+        // 重新点选曾失败的分集时，清掉旧错误；其余失败记录继续保留。
         records[id] = old?.copy(series = detail.series, episodeIds = ids, selected = targets,
-            updatedAt = System.currentTimeMillis())
+            failures = old.failures - selectedIds, updatedAt = System.currentTimeMillis())
             ?: Item(detail.series, ids, targets)
         if (persist()) launch(id) else {
             stop(id, "离线记录保存失败，请重试")
@@ -164,13 +181,17 @@ class OfflineDownloads private constructor(context: Context) {
         waitingStarts.remove(id)?.let { (detail, selected) -> startInternal(detail, selected) }
     }
 
-    private fun launch(id: String) {
+    private fun launch(id: String, targets: Set<String>? = null) {
         val item = records[id] ?: return
-        if (item.pending.isEmpty()) { publish(); return }
+        val pending = item.pending
+        val requested = if (targets == null) pending else targets.filter { it in pending }.toSet()
+        if (requested.isEmpty()) { publish(); return }
         val run = runs.getOrPut(id) { Run() }
-        run.attempted.removeAll(run.failures.keys)
+        run.targets = if (targets == null) null else requested
+        if (targets == null) run.attempted.removeAll(run.failures.keys) else run.attempted.clear()
         run.failures.clear()
-        records[id] = item.copy(running = true, message = "")
+        val remainingFailures = if (targets == null) item.failures else item.failures - requested
+        records[id] = item.copy(running = true, failures = remainingFailures, message = "")
         schedule(); publish()
     }
 
@@ -180,10 +201,14 @@ class OfflineDownloads private constructor(context: Context) {
         runs.entries.toList().forEach { (id, run) ->
             val item = records[id]
             val hasActive = jobs.values.any { it.key.seriesId == id && it.run === run }
-            if (!hasActive && (item == null || item.pending.none { it !in run.attempted })) {
+            val remaining = item?.let { value ->
+                val target = run.targets
+                value.pending.filter { target == null || it in target }.toSet()
+            }.orEmpty()
+            if (!hasActive && remaining.none { it !in run.attempted }) {
                 runs.remove(id)
                 if (item != null) records[id] = item.copy(running = false, transfers = emptyList(),
-                    message = run.failures.values.joinToString("；").take(240))
+                    message = (item.failures + run.failures).values.joinToString("；").take(240))
                 finished = true
             }
         }
@@ -192,8 +217,11 @@ class OfflineDownloads private constructor(context: Context) {
             val next = runs.entries.firstNotNullOfOrNull { (id, run) ->
                 val item = records[id] ?: return@firstNotNullOfOrNull null
                 val pending = item.pending
-                item.episodeIds.firstOrNull { it in pending && it !in run.attempted && Key(id, it) !in jobs }
-                    ?.let { Triple(id, run, it) }
+                val target = run.targets
+                item.episodeIds.firstOrNull {
+                    it in pending && (target == null || it in target) &&
+                        it !in run.attempted && Key(id, it) !in jobs
+                }?.let { Triple(id, run, it) }
             } ?: break
             val (id, run, episodeId) = next
             val item = records.getValue(id)
@@ -219,16 +247,24 @@ class OfflineDownloads private constructor(context: Context) {
         if (item != null && id !in removing) {
             // 暂停恰好发生在落盘完成之后时，完成的文件仍然加入离线库。
             val episode = result.getOrNull()
-            records[id] = item.copy(transfers = item.transfers.filterNot { it.id == job.key.episodeId },
-                downloaded = if (episode == null) item.downloaded else
-                    (item.downloaded.filterNot { it.id == episode.id } + episode).sortedBy { it.number })
+            var failures = item.failures
             if (episode != null) {
-                if (!persist()) stop(id, "离线记录保存失败，请重试")
+                failures = failures - episode.id
             } else if (runs[id] === job.run && !job.scope.isCancelled) {
                 val problem = result.exceptionOrNull()
                 val reason = "第${job.number}集：${problem?.message ?: "下载失败"}"
+                failures = failures + (job.key.episodeId to reason)
                 job.run.failures[job.key.episodeId] = reason
                 RuntimeLog.add("Offline episode=${job.key.episodeId} failed: ${problem?.message}")
+            }
+            records[id] = item.copy(
+                transfers = item.transfers.filterNot { it.id == job.key.episodeId },
+                downloaded = if (episode == null) item.downloaded else
+                    (item.downloaded.filterNot { it.id == episode.id } + episode).sortedBy { it.number },
+                failures = failures,
+            )
+            if (episode != null || failures != item.failures) {
+                if (!persist()) stop(id, "离线记录保存失败，请重试")
             }
         }
         cleanRemoved(id)
@@ -318,9 +354,11 @@ class OfflineDownloads private constructor(context: Context) {
             records.values.forEach { item ->
                 val downloaded = JSONArray()
                 item.downloaded.forEach { e -> downloaded.put(JSONObject().put("id", e.id).put("number", e.number).put("size", e.size).put("quality", e.quality)) }
+                val failures = JSONObject()
+                item.failures.forEach { (episodeId, reason) -> failures.put(episodeId, reason) }
                 rows.put(JSONObject().put("series", item.series.toJson()).put("episodes", JSONArray(item.episodeIds))
                     .put("selected", JSONArray(item.selected.toList())).put("downloaded", downloaded)
-                    .put("updatedAt", item.updatedAt))
+                    .put("failures", failures).put("updatedAt", item.updatedAt))
             }
             val temporary = File(root, "library.tmp")
             temporary.writeText(rows.toString())
@@ -348,11 +386,21 @@ class OfflineDownloads private constructor(context: Context) {
                     if (id !in episodes || episodes.indexOf(id) + 1 != number || size <= 0 || !file(series.id, id).isFile || file(series.id, id).length() != size) null
                     else Episode(id, number, size, e.optString("quality"))
                 }
+                val downloadedIds = downloaded.map { it.id }.toSet()
+                val failures = linkedMapOf<String, String>()
+                o.optJSONObject("failures")?.let { savedFailures ->
+                    val keys = savedFailures.keys()
+                    while (keys.hasNext()) {
+                        val id = keys.next()
+                        val reason = savedFailures.optString(id, "").trim()
+                        if (id in episodes && id !in downloadedIds && reason.isNotEmpty()) failures[id] = reason
+                    }
+                }
                 // 旧版本索引没有 updatedAt：按原下标给一个递增的兜底值，
                 // 既保持旧的相对顺序，又排在后续新下载的条目之后。
                 val updatedAt = if (o.has("updatedAt")) o.optLong("updatedAt", 0L) else i.toLong()
                 records[series.id] = Item(series, episodes, ids("selected").filter { it in episodes }.toSet(), downloaded,
-                    updatedAt = updatedAt)
+                    failures = failures, updatedAt = updatedAt)
             }
             loaded = true
         } catch (problem: Exception) {

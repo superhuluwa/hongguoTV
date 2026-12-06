@@ -15,7 +15,8 @@ object StartupSettings {
     private const val MIGRATED = "migrated-v1"
     private val keys = setOf("theme", "uiScale", "orientationMode", "phoneAppearance", "phoneHomeModeV2", "phoneHomeModePromptedV3", "phoneHomeSwipeHint", "backdropStyle",
         "favoriteSort", "newReleaseWindow", "newReleaseDay", "nativeSigningMode", "nativePlaybackAlgorithmStrategy", "mineContentTab", "offlineDownloadConcurrency",
-        "nativeCustomAlgorithms", "nativeCustomAlgorithm", "accountAutoSync", "accountAutoSyncSince", "accountAutoSyncOwner")
+        "nativeCustomAlgorithms", "nativeCustomAlgorithm", "accountAutoSync", "accountAutoSyncSince", "accountAutoSyncOwner",
+        LandscapeGestures.LEFT, LandscapeGestures.RIGHT, LandscapeGestures.SEEK)
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor { Thread(it, "hongguotv-startup-settings") }
     private val callbacks = mutableListOf<(Result<Unit>) -> Unit>()

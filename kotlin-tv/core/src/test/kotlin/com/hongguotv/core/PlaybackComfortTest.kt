@@ -29,6 +29,39 @@ class PlaybackComfortTest {
         assertEquals(VideoFrameMode.FIT,VideoFrameMode.fromStored("unknown"))
     }
 
+    @Test fun `sleep close durations replace one another and expire at the selected deadline`() {
+        var now = 43L
+        val timer = SleepTimer { now }
+        val limits = mapOf(SleepCloseOption.MINUTES_15 to 15, SleepCloseOption.MINUTES_30 to 30,
+            SleepCloseOption.MINUTES_60 to 60, SleepCloseOption.MINUTES_90 to 90)
+        for ((option, minutes) in limits) {
+            SleepCloseOption.CURRENT_EPISODE.applyTo(timer)
+            option.applyTo(timer)
+            assertEquals(0, timer.episodesLeft)
+            assertEquals(minutes * 60_000L, timer.remainingMillis())
+            now += minutes * 60_000L - 1
+            assertFalse(timer.episodeEnded())
+            now++
+            assertTrue(timer.poll())
+            assertFalse(timer.poll())
+        }
+    }
+
+    @Test fun `sleep close at episode end is one shot and can be cancelled`() {
+        val timer = SleepTimer { 0L }
+        SleepCloseOption.MINUTES_90.applyTo(timer)
+        SleepCloseOption.CURRENT_EPISODE.applyTo(timer)
+        assertNull(timer.remainingMillis())
+        assertEquals(SleepCloseOption.CURRENT_EPISODE.label, SleepCloseOption.status(timer))
+        assertFalse(timer.poll())
+        assertTrue(timer.episodeEnded())
+        assertFalse(timer.episodeEnded())
+        SleepCloseOption.CURRENT_EPISODE.applyTo(timer)
+        SleepCloseOption.OFF.applyTo(timer)
+        assertFalse(timer.active)
+        assertFalse(timer.episodeEnded())
+    }
+
     @Test fun `skip marks round trip and ignore malformed entries`() {
         val marks=linkedMapOf("123" to SkipMark(30,90),"bad id" to SkipMark(10,10),"456" to SkipMark(0,45))
         val decoded=SkipMarks.decode(SkipMarks.encode(marks))
