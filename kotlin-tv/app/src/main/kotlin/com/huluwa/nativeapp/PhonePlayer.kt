@@ -9,7 +9,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.GestureDetector
-import android.view.HapticFeedbackConstants
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -22,6 +21,43 @@ import android.widget.TextView
 import androidx.media3.common.VideoSize
 import com.hongguotv.core.Detail
 
+private class PhonePlaybackHost(private val activity: MainActivity) {
+    val episodeIndex get() = activity.phoneEpisodeIndex
+    val playbackReady get() = activity.phonePlaybackReady
+    val playbackPlaying get() = activity.phonePlaybackPlaying
+    val clearScreen get() = activity.playbackClearScreen
+    fun setClearScreen(clear: Boolean) = activity.setPlaybackClearScreen(clear)
+    fun gestureSeekWindow() = activity.gestureSeekWindow()
+    fun gestureSeekTo(position: Long) = activity.gestureSeekTo(position)
+    fun isCurrent(ui: PhonePlayer) = activity.currentPhonePlayer === ui
+    fun selectEpisode(index: Int) = activity.skipEpisodePhone(index - episodeIndex)
+    fun togglePlayback() = activity.togglePlaybackPhone()
+    fun retry() = activity.retryPlaybackPhone()
+    fun returnToDetail() { activity.returnToDetailPhone() }
+    fun showSpeedPicker() { activity.showPhoneSpeedPicker() }
+    fun showEpisodePicker() { activity.showPhoneEpisodePicker() }
+    fun bindSeekBar(bar: PlaybackSeekBar) = activity.bindPlaybackSeekBar(bar)
+    fun playbackSpeed() = activity.phonePlaybackSpeed()
+    fun setPlaybackSpeed(speed: Float) = activity.setPhonePlaybackSpeed(speed)
+    fun enterFullscreen() {
+        activity.enterFullscreenPhone()
+        activity.applyPhoneFullscreen(true)
+        if (!activity.phonePlayerIsFullscreenSkin()) activity.rebuildPhonePlayerForLayout()
+    }
+    fun exitFullscreen() = activity.exitFullscreenPhone()
+    fun releaseFullscreen() = activity.exitFullscreenPhone(rebuild = false, restoreOrientation = false)
+    fun controlsChanged() = activity.scheduleHideHud()
+    fun showMore(anchor: View) = activity.showPhoneMoreMenu(anchor)
+    fun isFavorite(seriesId: String) = activity.phoneLibrary.favorite(seriesId)
+    fun toggleFavorite(episodeCount: Int): Boolean? {
+        val series = activity.phoneCurrentSeries ?: return null
+        activity.phoneFavoriteMonitor.stop()
+        val saved = activity.phoneLibrary.toggle(series)
+        if (saved) activity.phoneLibrary.observeFavorite(series.id, episodeCount, System.currentTimeMillis(), acknowledge = true)
+        return saved
+    }
+}
+
 /**
  * 手机播放页，逐项对齐第三方参考实现的播放页（同类 App 的 HongguoPlayer），
  * 同一套类同时负责「竖屏播放」与「横屏全屏」两种皮肤：
@@ -30,10 +66,9 @@ import com.hongguotv.core.Detail
  *    底部剧名 + 「第N集 | 简介」（可展开）/ 白色细线进度条 /
  *    「选集 · 全N集」整行按钮 + 收藏爱心；横向视频下方居中显示「全屏观看」
  *  - 横屏全屏皮肤（第三方参考实现 fullscreen 同款）：顶部标题变成「剧名 · 第N集」；
- *    底部换成一行紧凑控制条（播放/暂停、时间、选集、退出全屏），
- *    不再显示剧名行与简介；轻点画面显隐控件
- *  - 点击交互：竖屏轻点 = 播放 / 暂停，双击 = 播放 / 暂停，上下滑动切集；
- *    横屏全屏轻点 = 显隐控件；双击也是播放 / 暂停
+ *    底部换成一行紧凑控制条（播放/暂停、选集、退出全屏）和独立时间轴。
+ *  - 触屏共用舞台手势：轻点播放／暂停，横滑预览进度，长按临时 2×；
+ *    竖屏上下滑动切集，横屏竖滑按起手侧应用设置。清屏由独立按钮进入和退出。
  *  - 弹幕层：竖屏从标题栏下沿开始滚；横屏全屏直接顶到标题栏位置，且只在沉浸观看时显示
  *    （见 [attachDanmaku] / [syncDanmakuWithControls]）
  *
@@ -42,33 +77,40 @@ import com.hongguotv.core.Detail
  *    （见 [PhoneUi.shouldUsePhoneFullscreen]）；强制横屏直接就是 TV 播放器；
  *  - 强制横屏 / 跟随系统且横着拿（非全屏）→ 整个 App 走 TV 模式，本类不参与渲染。
  *
- * 播放内核完全复用 MainActivity 的 EpisodePlaybackSession / playbackCache，
- * 状态由播放器回调即时同步，进度由 MainActivity 的 tick 通过 [refresh] 定时刷新。
+ * 只负责界面和手势，具体取流、进度与业务状态由宿主维护。
  */
 class PhonePlayer(
     private val activity: MainActivity,
     private val loadCover: (ImageView, String) -> Unit,
 ) {
+    private val playbackHost = PhonePlaybackHost(activity)
+
     private fun dp(v: Int) = PhoneUi.dp(activity, v)
     private fun text(v: String, size: Float, color: Int = Color.WHITE) = PhoneUi.text(activity, v, size, color)
     private fun row() = PhoneUi.row(activity)
     private fun column() = PhoneUi.column(activity)
 
     /** 整页根容器。 */
-    private var host: FrameLayout? = null
+    private var host: PlaybackVideoLayer? = null
+    private var touchSurface: PlaybackTouchSurface? = null
+    private var playbackTouch: PlaybackTouch? = null
     private var episodePager: PhoneEpisodePager? = null
     private var episodePlaceholder: View? = null
     private var displayedEpisodeId: String? = null
     private var currentCover = ""
+    private var seekHud: PlaybackSeekTime? = null
+    private var pointerTaps: GestureDetector? = null
     /** 视频区：PlayerView 与弹幕层放在这里。 */
-    private var videoHost: FrameLayout? = null
+    private var videoHost: PlaybackVideoLayer? = null
     private var playerView: View? = null
+    private var observedVideoFrame: View? = null
+    private val videoFrameListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePortraitFullscreenButton() }
     private var videoAspectRatio = 0f
     private var episodeSheetTopOnScreen: Int? = null
     private var episodeSheetProgress = 0f
     private var episodePreviewOrigin: RectF? = null
     private var previewDocked = false
-    /** 顶部栏 + 底部面板。轻点画面切换显隐，隐藏后即沉浸式观看。 */
+    /** 顶部栏 + 底部面板；横屏可按旧的无操作计时收起。 */
     private var controls: FrameLayout? = null
     /** 控件层当前是否隐藏（沉浸模式）。 */
     private var uiHidden = false
@@ -82,14 +124,13 @@ class PhonePlayer(
     private var introText: TextView? = null
     private var introToggle: TextView? = null
     private var episodePickerText: TextView? = null
-    /** 横屏全屏控制条：播放/暂停图标、时间文案、选集按钮。 */
     private var playPauseButton: ImageView? = null
-    private var timeText: TextView? = null
+    private var seekTimes: View? = null
+    private var positionText: TextView? = null
+    private var durationText: TextView? = null
     private var fsEpisodeButton: TextView? = null
     private var seekBar: PlaybackSeekBar? = null
     private var favoriteButton: ImageView? = null
-    /** 竖屏底部信息内容区（剧名/集数 → 选集/收藏）的容器，用来精确放置长按倍速状态。 */
-    private var portraitInfoContent: LinearLayout? = null
     private var fullscreenButton: ImageView? = null
     private var portraitFullscreenButton: View? = null
     private var centerPlay: ImageView? = null
@@ -97,15 +138,6 @@ class PhonePlayer(
     private var seekStatus: TextView? = null
     private var errorBlock: View? = null
     private var errorText: TextView? = null
-    /** 长按倍速状态：只保留底部黄色一行提示，长按期间播放页其余信息全部隐藏。 */
-    private var speedBoostOverlay: View? = null
-    private var speedBoostLabel: LinearLayout? = null
-    /** 长按前用户是否已经是沉浸模式；松开后按原样恢复，不能把原本隐藏的控件硬显示出来。 */
-    private var uiHiddenBeforeSpeedBoost = false
-    /** 长按瞬间原竖屏剧集/收藏内容区的上下边界（页面坐标）。 */
-    private var speedBoostAreaTop = 0
-    private var speedBoostAreaBottom = 0
-    private var speedBoostImmersivePending: Runnable? = null
 
     private var fullscreen = false
     private var introExpanded = false
@@ -118,16 +150,6 @@ class PhonePlayer(
     private var lastPosition = 0L
     private var lastDuration = 0L
 
-    /** 长按触发与松手判定。手指按住和倍速锁定分开，刷新进度时不能误清锁定状态。 */
-    private var longPressRunnable: Runnable? = null
-    private var longPressFingerDown = false
-    private var longPressTriggered = false
-    private var longPressLocked = false
-    private var longPressDownX = 0f
-    private var longPressDownY = 0f
-    private var longPressSpeedBefore = 1f
-    private var longPressSpeedActive = false
-
     /** 状态栏真实高度（px）：顶部栏让位与弹幕层下移用。 */
     private var topInsetPx = 0
 
@@ -136,32 +158,35 @@ class PhonePlayer(
     /** 构建播放页外壳；PlayerView 与弹幕层随后由 MainActivity 放进 [videoHost]。 */
     fun render(root: FrameLayout, data: Detail, fullscreen: Boolean, waitForFirstFrame: Boolean) {
         clearRefs()
-        resetSpeedBoost(restore = true)
         currentTitle = data.series.title
         currentDescription = data.series.description
         currentCover = data.series.cover
         episodeCount = data.episodes.size
-        favorite = activity.phoneLibrary.favorite(data.series.id)
+        favorite = playbackHost.isFavorite(data.series.id)
         // 全屏皮肤由调用方按当前方向传入：横屏重建后外壳要直接长成横屏那套，
         // 不能再闪一帧竖屏布局
         this.fullscreen = fullscreen
         // 新外壳一律先按「控件可见」起，避免沿用上一次被隐藏的状态
         uiHidden = false
         // 播放页恒黑底：状态栏图标固定白色（暖玉白主题下也不切深色图标）
-        activity.phoneStatusBarLight(false)
+        androidx.core.view.WindowCompat.getInsetsController(activity.window, root).isAppearanceLightStatusBars = false
         root.setBackgroundColor(Color.BLACK)
-        val page = FrameLayout(activity)
-        val episodePage = FrameLayout(activity)
+        val page = if (TouchControls.isHandheld(activity)) PlaybackTouchSurface(activity,
+            isClear = { playbackHost.clearScreen },
+            canClear = { playbackHost.playbackReady && episodePlaceholder?.visibility != View.VISIBLE && episodeSheetTopOnScreen == null },
+            onClearChanged = playbackHost::setClearScreen,
+        ).also { touchSurface = it } else FrameLayout(activity)
+        seekHud = PlaybackSeekTime(touchSurface?.feedbackLayer ?: root, loadCover)
+        val episodePage = PlaybackVideoLayer(activity)
         host = episodePage
         val pager = PhoneEpisodePager(activity, episodePage,
             preview = { index -> buildEpisodePlaceholder(index, showInfo = true) },
-            canSwipe = { episodeSheetTopOnScreen == null && seekBar?.scrubbing != true },
-            onSelect = { index -> activity.skipEpisodePhone(index - activity.phoneEpisodeIndex) },
+            onSelect = playbackHost::selectEpisode,
         )
         episodePager = pager
         page.addView(pager, FrameLayout.LayoutParams(-1, -1))
 
-        videoHost = FrameLayout(activity).apply {
+        videoHost = PlaybackVideoLayer(activity).apply {
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyEpisodeSheetTransform() }
         }
         episodePage.addView(videoHost, FrameLayout.LayoutParams(-1, -1))
@@ -174,7 +199,7 @@ class PhonePlayer(
                 setColor(Color.argb(89, 0, 0, 0)); shape = GradientDrawable.OVAL
             }
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            setOnClickListener { activity.togglePlaybackPhone() }
+            setOnClickListener { playbackHost.togglePlayback() }
             visibility = View.GONE
         }
         videoHost?.addView(centerPlay, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
@@ -200,21 +225,36 @@ class PhonePlayer(
         error.addView(text("重新播放", 14f, TvStyle.accent).apply {
             gravity = Gravity.CENTER
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            setOnClickListener { activity.retryPlaybackPhone() }
+            setOnClickListener { playbackHost.retry() }
         }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8) })
         errorBlock = error
         videoHost?.addView(error, FrameLayout.LayoutParams(dp(240), -2, Gravity.CENTER))
 
-        buildSpeedBoostOverlay(videoHost ?: episodePage)
-
         buildControls(if (fullscreen) page else episodePage)
-        // 底部倍速状态始终压在最上层，长按沉浸时仍可见。
-        speedBoostOverlay?.bringToFront()
-        // 顶栏（以及横屏全屏控制条）保持固定，视频和竖屏剧集信息随整页翻动。
+        // 顶栏固定，视频和竖屏信息随整页翻动。
         buildTopBar(page)
-
-        // 手势只挂在视频区：控件层（按钮/进度条）保持正常点击，不能被整页监听吞掉。
-        videoHost?.setOnTouchListener(touchListener)
+        touchSurface?.let { surface ->
+            seekBar?.let { surface.bindClearProgress(it, seekTimes) }
+            surface.fadeDuringGesture(topBar, portraitFullscreenButton, centerPlay)
+            playbackTouch = surface.bindPlaybackTouch(activity, playbackHost::gestureSeekWindow, playbackHost::gestureSeekTo,
+                playing = { playbackHost.playbackPlaying }, speed = playbackHost::playbackSpeed,
+                onSpeed = playbackHost::setPlaybackSpeed,
+                onTap = {
+                    if (uiHidden) setUiHidden(false)
+                    playbackHost.togglePlayback()
+                },
+                onClearTap = playbackHost::togglePlayback,
+                onDoubleTap = playbackHost::togglePlayback,
+                canStart = { playbackHost.isCurrent(this) && activity.hasWindowFocus() &&
+                    episodeSheetTopOnScreen == null && errorBlock?.visibility != View.VISIBLE },
+                pager = pager,
+                onEpisode = { step -> playbackHost.selectEpisode(playbackHost.episodeIndex + step) },
+                episodeHint = { dy -> playbackEpisodeHint(dy, playbackHost.episodeIndex, episodeCount) },
+                seekHud = checkNotNull(seekHud), coverUrl = { currentCover },
+                onPreviewChanged = ::refreshGestureSeekPreview,
+                onInteraction = playbackHost::controlsChanged)
+        }
+        videoHost?.let(::bindPointerTaps)
         page.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateVideoLayout() }
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
@@ -248,8 +288,28 @@ class PhonePlayer(
         playerView = view
         videoHost?.addView(view, 0, FrameLayout.LayoutParams(-1, -1))
         val frame = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: view
-        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePortraitFullscreenButton() }
+        observedVideoFrame?.removeOnLayoutChangeListener(videoFrameListener)
+        observedVideoFrame = frame
+        frame.addOnLayoutChangeListener(videoFrameListener)
         updateVideoLayout()
+        setClearScreen(playbackHost.clearScreen)
+    }
+
+    internal fun setClearScreen(clear: Boolean) {
+        cancelPlaybackGesture()
+        touchSurface?.videoOnlyChild = episodePager.takeIf { clear }
+        episodePager?.setVideoOnly(clear)
+        host?.videoOnlyChild = videoHost.takeIf { clear }
+        videoHost?.videoOnlyChild = playerView.takeIf { clear }
+        applyEpisodeSheetTransform()
+        playbackTouch?.refreshFeedback()
+    }
+
+    internal fun cancelPlaybackGesture(resetLock: Boolean = false) {
+        playbackTouch?.cancelGesture(resetLock)
+        seekBar?.cancelScrub()
+        seekHud?.hide()
+        cancelPointerTap()
     }
 
     fun updateVideoPosition(size: VideoSize) {
@@ -266,6 +326,7 @@ class PhonePlayer(
             episodeSheetProgress = 0f
         }
         episodeSheetTopOnScreen = topOnScreen
+        if (topOnScreen != null) cancelPlaybackGesture()
         updateVideoLayout()
     }
 
@@ -289,45 +350,6 @@ class PhonePlayer(
         return RectF(left, top, left + frame.width, top + frame.height)
     }
 
-    /**
-     * 长按倍速状态放在原先竖屏“剧名/集数/简介/选集/收藏”内容区。
-     *
-     * bottomBar 顶部带 34dp 渐变留白，不能拿整块面板居中；这里按实际内容区
-     * （剧名/集数行到选集/收藏行）的上下边界定位，确保状态就在用户熟悉的位置。
-     */
-    private fun updateSpeedBoostPosition() {
-        val overlay = speedBoostOverlay ?: return
-        val label = speedBoostLabel ?: return
-        val layout = label.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (overlay.height <= 0) return
-        if (speedBoostAreaTop <= 0 || speedBoostAreaBottom <= speedBoostAreaTop) {
-            // 横屏全屏或尚未完成布局：贴近底部控制条上方。
-            layout.bottomMargin = if (fullscreen) dp(64) else dp(132) + topInsetPx
-            label.layoutParams = layout
-            return
-        }
-        val labelHeight = label.height.takeIf { it > 0 } ?: label.measuredHeight.takeIf { it > 0 } ?: dp(42)
-        val areaHeight = (speedBoostAreaBottom - speedBoostAreaTop).coerceAtLeast(labelHeight)
-        val bottom = ((areaHeight - labelHeight) / 2 - dp(4)).coerceAtLeast(dp(8))
-        if (layout.bottomMargin != bottom) {
-            layout.bottomMargin = bottom
-            label.layoutParams = layout
-        }
-    }
-
-    /** 隐藏底栏前记录原竖屏信息内容区的真实上下边界，作为倍速状态的落点。 */
-    private fun captureSpeedBoostArea() {
-        val page = host ?: return
-        val content = portraitInfoContent ?: return
-        if (content.height <= 0) return
-        val pageLocation = IntArray(2)
-        val contentLocation = IntArray(2)
-        page.getLocationOnScreen(pageLocation)
-        content.getLocationOnScreen(contentLocation)
-        speedBoostAreaTop = (contentLocation[1] - pageLocation[1]).coerceAtLeast(0)
-        speedBoostAreaBottom = (speedBoostAreaTop + content.height).coerceAtMost(page.height)
-    }
-
     private fun applyEpisodeSheetTransform() {
         val page = host ?: return
         val video = videoHost ?: return
@@ -336,7 +358,7 @@ class PhonePlayer(
         val targetHeight = if (params.height > 0) params.height else page.height
         // 新视口完成布局后再应用位移，避免首帧仍按旧的整屏尺寸绘制造成跳动。
         if (video.width != targetWidth || video.height != targetHeight || video.top != params.topMargin) return
-        playerView?.translationY = if (!previewDocked && episodePreviewAspectRatio() != null) -dp(25).toFloat() else 0f
+        playerView?.translationY = if (!playbackHost.clearScreen && !previewDocked && episodePreviewAspectRatio() != null) -dp(25).toFloat() else 0f
         val origin = episodePreviewOrigin
         if (previewDocked && origin != null && params.width > 0 && params.height > 0) {
             val remaining = 1f - episodeSheetProgress
@@ -441,12 +463,13 @@ class PhonePlayer(
 
     /** 切集 / 详情刷新时更新标题、集号与简介；连续播放保持视频可见，不等待新的首帧回调。 */
     fun updateEpisode(data: Detail, waitForFirstFrame: Boolean = true) {
-        resetSpeedBoost(restore = true)
+        cancelPlaybackGesture(resetLock = true)
         currentTitle = data.series.title
         currentDescription = data.series.description
         currentCover = data.series.cover
         episodeCount = data.episodes.size
-        val number = activity.phoneEpisodeIndex + 1
+        val index = playbackHost.episodeIndex
+        val number = index + 1
         // 竖屏标题只写集号；横屏全屏按第三方参考实现写成「剧名 · 第N集」
         titleText?.text = if (fullscreen) "$currentTitle · 第 $number 集" else "第 $number 集"
         seriesTitleText?.text = currentTitle
@@ -458,12 +481,12 @@ class PhonePlayer(
         introText?.maxLines = if (introExpanded) 4 else 1
         // 简介为空时第三方参考实现不显示「展开」，这里跟着切
         introToggle?.visibility = if (currentDescription.isBlank()) View.GONE else View.VISIBLE
-        val episodeId = data.episodes.getOrNull(activity.phoneEpisodeIndex)
+        val episodeId = data.episodes.getOrNull(index)
         if (displayedEpisodeId != episodeId || episodePlaceholder == null) {
             displayedEpisodeId = episodeId
             videoHost?.let { video ->
                 episodePlaceholder?.let(video::removeView)
-                val placeholder = buildEpisodePlaceholder(activity.phoneEpisodeIndex, showInfo = false).apply {
+                val placeholder = buildEpisodePlaceholder(index, showInfo = false).apply {
                     visibility = if (waitForFirstFrame) View.VISIBLE else View.GONE
                 }
                 episodePlaceholder = placeholder
@@ -472,12 +495,12 @@ class PhonePlayer(
             }
             lastPosition = 0L; lastDuration = 0L
             seekBar?.progress = 0
+            updateTimeText()
             centerPlay?.visibility = View.GONE
             errorBlock?.visibility = View.GONE
             buffering?.visibility = if (waitForFirstFrame) View.VISIBLE else View.GONE
         }
-        episodePager?.updateEpisode(activity.phoneEpisodeIndex, episodeCount)
-        updateSpeedBoostPosition()
+        episodePager?.updateEpisode(index, episodeCount)
     }
 
     /** 新集首帧到达后才撤掉封面，避免翻页时露出播放器保留的上一集画面。 */
@@ -488,6 +511,7 @@ class PhonePlayer(
 
     /** 与第三方参考实现分页相同，用封面、集号和滑动提示承接相邻页与首帧等待。 */
     private fun buildEpisodePlaceholder(index: Int, showInfo: Boolean): View {
+        val number = index + 1
         val page = FrameLayout(activity).apply { setBackgroundColor(Color.rgb(0x19, 0x1F, 0x1C)) }
         val cover = ImageView(activity).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -506,7 +530,7 @@ class PhonePlayer(
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(97, 0, 0, 0)) }
         }, rowLp(dp(58), dp(58)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        label.addView(text("第${index + 1}集", 22f).apply {
+        label.addView(text("第${number}集", 22f).apply {
             gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
         }, rowLp(-1, -2).apply { topMargin = dp(10) })
@@ -525,8 +549,8 @@ class PhonePlayer(
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             }, rowLp(-1, dp(32)))
-            info.addView(text(if (currentDescription.isBlank()) "第${index + 1}集 · 共${episodeCount}集"
-                else "第${index + 1}集 | $currentDescription", 14f, Color.argb(184, 255, 255, 255)).apply {
+            info.addView(text(if (currentDescription.isBlank()) "第${number}集 · 共${episodeCount}集"
+                else "第${number}集 | $currentDescription", 14f, Color.argb(184, 255, 255, 255)).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER_VERTICAL
             }, rowLp(-1, dp(32)))
@@ -561,19 +585,51 @@ class PhonePlayer(
         speed: String,
     ) {
         lastPlayRequested = playRequested; lastPosition = position; lastDuration = duration
+        val newlyFailed = error != null && errorBlock?.visibility != View.VISIBLE
+        errorBlock?.visibility = if (error != null) View.VISIBLE else View.GONE
+        if (newlyFailed) cancelPlaybackGesture(resetLock = true)
         seekBar?.isEnabled = seekable
+        if (!seekable) playbackTouch?.takeIf { it.seekPreview != null }?.cancelGesture()
         seekBar?.bufferedProgress = bufferedProgress
-        if (seekBar?.scrubbing != true) {
-            seekBar?.progress = if (duration > 0) (position * 1000 / duration).toInt().coerceIn(0, 1000) else 0
-        }
+        refreshGestureSeekPreview()
         centerPlay?.visibility = if (!playRequested && !bufferingNow && error == null) View.VISIBLE else View.GONE
         buffering?.visibility = if (bufferingNow && error == null) View.VISIBLE else View.GONE
         seekStatus?.visibility = if (seeking && error == null) View.VISIBLE else View.GONE
-        errorBlock?.visibility = if (error != null) View.VISIBLE else View.GONE
         if (error != null) errorText?.text = error
         speedLabel?.text = speed
         playPauseButton?.setImageResource(if (playRequested) R.drawable.ic_pause else R.drawable.ic_play_arrow)
-        if (seekBar?.scrubbing != true) timeText?.text = "${formatTime(position)} / ${formatTime(duration)}"
+    }
+
+    internal fun previewSeekTime(bar: PlaybackSeekBar, position: Long, duration: Long) {
+        if (seekBar !== bar || duration <= 0 || !bar.isShown || uiHidden || playbackHost.clearScreen) return
+        updateTimeText(position, duration)
+        seekHud?.show(bar, (position.toDouble() / duration).toFloat(),
+            "${playbackGestureTime(position)} / ${playbackGestureTime(duration)}", currentCover, seekTimes)
+    }
+
+    private fun refreshGestureSeekPreview() {
+        val bar = seekBar ?: return
+        if (bar.scrubbing) return
+        val preview = playbackTouch?.seekPreview
+        val position = preview?.position ?: lastPosition
+        val duration = preview?.duration ?: lastDuration
+        bar.progress = if (duration > 0) (position * 1000 / duration).toInt().coerceIn(0, 1000) else 0
+        updateTimeText(position, duration)
+    }
+
+    private fun bindSeekBar(bar: PlaybackSeekBar) {
+        playbackHost.bindSeekBar(bar)
+        seekBar = bar
+        val commit = bar.onScrubCommit
+        val cancel = bar.onScrubCancel
+        bar.onScrubCommit = { ratio ->
+            if (seekBar === bar) seekHud?.hide()
+            commit?.invoke(ratio)
+        }
+        bar.onScrubCancel = {
+            if (seekBar === bar) seekHud?.hide()
+            cancel?.invoke()
+        }
     }
 
     fun showSeekControls(): PlaybackSeekBar? {
@@ -581,10 +637,10 @@ class PhonePlayer(
         return seekBar
     }
 
-    /** 只有横屏全屏的可见控件参与自动收起，竖屏与长按倍速仍走原有显隐。 */
-    internal fun canAutoHideControls(): Boolean = fullscreen && controls != null && !uiHidden &&
-        !longPressFingerDown && !longPressSpeedActive && !longPressLocked &&
-        seekBar?.scrubbing != true && episodeSheetTopOnScreen == null
+    /** 倍速或定位的当前手势结束后，只有可见的横屏控件才参与自动收起。 */
+    internal fun canAutoHideControls(): Boolean = fullscreen && controls != null && !uiHidden && !playbackHost.clearScreen &&
+        seekBar?.touchActive != true && playbackTouch?.tracking != true && playbackTouch?.showingFeedback != true &&
+        episodeSheetTopOnScreen == null
 
     internal fun hideControlsForInactivity() {
         if (canAutoHideControls()) setUiHidden(true)
@@ -612,218 +668,42 @@ class PhonePlayer(
         // 外壳即将被替换或页面正在离开：只恢复系统栏，不重建、也不交还方向。
         // 方向交还交给真正退出全屏的入口（exitFullscreenSkin）或 returnToDetail 处理；
         // 旋转重建同样会走 release，那里绝不能把全屏会话的方向掰回去。
-        resetSpeedBoost(restore = true)
-        if (fullscreen) activity.exitFullscreenPhone(rebuild = false, restoreOrientation = false)
+        if (fullscreen) playbackHost.releaseFullscreen()
         fullscreen = false
         clearRefs()
     }
 
     // ---------------- 控件构建 ----------------
 
-    /**
-     * 控件层按皮肤分两套：
-     *  - 竖屏：[buildPortraitControls]，剧名 + 简介 + 进度条 + 选集行；
-     *  - 横屏全屏：[buildFullscreenControls]，紧凑一行控制条，对应第三方参考实现 fullscreen 布局。
-     * 两套共用顶部状态栏（横屏时标题多带剧名）。
-     */
-    /**
-     * 长按倍速底部状态：落在原先剧集信息/收藏区域，
-     * 「2.0×」黄色，后面的「倍速播放中」白色。点击整行可锁定/解锁。
-     */
-    private fun buildSpeedBoostOverlay(parent: FrameLayout) {
-        val overlay = FrameLayout(activity).apply {
-            visibility = View.GONE
-            isClickable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val label = row().apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            isClickable = true
-            isFocusable = true
-            contentDescription = "2.0倍速播放中，点击锁定倍速"
-            setOnClickListener {
-                if (longPressLocked) unlockSpeedBoost() else lockSpeedBoost()
+    fun restoreSpeedBeforeEpisodeChange() = cancelPlaybackGesture(resetLock = true)
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun bindPointerTaps(video: View) {
+        fun canTap() = videoHost === video && playbackHost.isCurrent(this) && activity.hasWindowFocus() && !playbackHost.clearScreen
+        val detector = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!canTap()) return false
+                setUiHidden(!uiHidden)
+                return true
             }
-        }
-        label.addView(text("2.0× ", 18f, SPEED_BOOST_COLOR).apply {
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
-        }, rowLp(-2, -2))
-        label.addView(text("倍速播放中", 18f, Color.WHITE).apply {
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.argb(180, 0, 0, 0))
-        }, rowLp(-2, -2).apply { leftMargin = dp(2) })
-        speedBoostLabel = label
-        overlay.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-        parent.addView(overlay, FrameLayout.LayoutParams(-1, -1))
-        speedBoostOverlay = overlay
-    }
-
-    private fun showSpeedBoostOverlay() {
-        val overlay = speedBoostOverlay ?: return
-        overlay.visibility = View.VISIBLE
-        overlay.bringToFront()
-        speedBoostLabel?.contentDescription =
-            if (longPressLocked) "2.0倍速已锁定，点击解锁并恢复原倍速" else "2.0倍速播放中，点击锁定倍速"
-        updateSpeedBoostPosition()
-    }
-
-    private fun hideSpeedBoostOverlay() {
-        speedBoostOverlay?.visibility = View.GONE
-    }
-
-    /** 长按倍速时隐藏播放页其余信息，只保留底部黄色倍速状态。 */
-    private fun enterSpeedBoostImmersive() {
-        captureSpeedBoostArea()
-        uiHiddenBeforeSpeedBoost = uiHidden
-        setUiHidden(true)
-        portraitFullscreenButton?.visibility = View.GONE
-        centerPlay?.visibility = View.GONE
-        // 长按刚开始时播放器可能还没完成首帧测量，下一帧再校准底部位置。
-        speedBoostOverlay?.post { updateSpeedBoostPosition() }
-    }
-
-    /** 松开长按后恢复播放页原有信息；锁定态继续沉浸，不提前露出控件。 */
-    private fun restoreAfterSpeedBoost() {
-        if (longPressLocked) return
-        setUiHidden(uiHiddenBeforeSpeedBoost)
-        updatePortraitFullscreenButton()
-        updateSpeedBoostPosition()
-    }
-
-    private fun startSpeedBoost() {
-        if (!longPressFingerDown || longPressTriggered || longPressLocked) return
-        if (!activity.phonePlaybackReady) return
-        val before = activity.phonePlaybackSpeed()
-        longPressTriggered = true
-        longPressSpeedActive = true
-        longPressSpeedBefore = before
-        cancelSuppressedGesture()
-        activity.setPhonePlaybackSpeed(SPEED_BOOST)
-        // 先记录原信息内容区坐标，再隐藏控件；布局尚未完成时下一帧再执行，
-        // 避免在 long press 瞬间读到 0 高内容区而退回到估算位置。
-        val content = portraitInfoContent
-        if (content != null && content.height > 0) {
-            enterSpeedBoostImmersive()
-            showSpeedBoostOverlay()
-        } else {
-            val pending = Runnable {
-                speedBoostImmersivePending = null
-                if (longPressTriggered && !longPressLocked && longPressFingerDown) {
-                    enterSpeedBoostImmersive()
-                    showSpeedBoostOverlay()
-                }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!canTap()) return false
+                playbackHost.togglePlayback()
+                return true
             }
-            speedBoostImmersivePending = pending
-            portraitInfoContent?.post(pending)
+        })
+        pointerTaps = detector
+        video.setOnTouchListener { _, event ->
+            (touchSurface == null || !event.isPlaybackFinger()) && !playbackHost.clearScreen && detector.onTouchEvent(event)
         }
-        speedBoostOverlay?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    /** 松手：已锁定则保留 2× 和沉浸界面；否则恢复原倍速与原界面。 */
-    private fun finishSpeedBoost(restore: Boolean) {
-        speedBoostImmersivePending?.let { portraitInfoContent?.removeCallbacks(it) }
-        speedBoostImmersivePending = null
-        cancelLongPress()
-        longPressFingerDown = false
-        longPressTriggered = false
-        if (longPressLocked) {
-            updateSpeedBoostPosition()
-            return
-        }
-        if (longPressSpeedActive) {
-            if (restore) activity.setPhonePlaybackSpeed(longPressSpeedBefore)
-            longPressSpeedActive = false
-        }
-        hideSpeedBoostOverlay()
-        restoreAfterSpeedBoost()
-    }
-
-    /** 离开播放页、切集或旋转重建前彻底结束长按会话，避免把临时状态带到新页面。 */
-    private fun resetSpeedBoost(restore: Boolean) {
-        val locked = longPressLocked
-        val active = longPressSpeedActive
-        cancelLongPress()
-        longPressFingerDown = false
-        longPressTriggered = false
-        longPressLocked = false
-        longPressSpeedActive = false
-        if ((active || locked) && restore) activity.setPhonePlaybackSpeed(longPressSpeedBefore)
-        hideSpeedBoostOverlay()
-        if (active || locked) restoreAfterSpeedBoost()
-    }
-
-    private fun lockSpeedBoost() {
-        if (!longPressSpeedActive) return
-        longPressLocked = true
-        showSpeedBoostOverlay()
-    }
-
-    /** 当前是否仍占用 2×，供 MainActivity 在尚未走到 UI 重建的释放路径里先恢复。 */
-    fun hasActiveSpeedBoost(): Boolean = longPressSpeedActive || longPressLocked
-
-    /** 自然连播复用同一个播放器：切集前先恢复原倍速，再让新集按用户设置起播。 */
-    fun restoreSpeedBeforeEpisodeChange() {
-        val locked = longPressLocked
-        val active = longPressSpeedActive
-        cancelLongPress()
-        longPressFingerDown = false
-        longPressTriggered = false
-        longPressLocked = false
-        longPressSpeedActive = false
-        if (active || locked) activity.setPhonePlaybackSpeed(longPressSpeedBefore)
-        hideSpeedBoostOverlay()
-        if (active || locked) restoreAfterSpeedBoost()
-    }
-
-    private fun unlockSpeedBoost() {
-        val restore = longPressSpeedActive || longPressLocked
-        longPressLocked = false
-        longPressSpeedActive = false
-        longPressTriggered = false
-        if (restore) activity.setPhonePlaybackSpeed(longPressSpeedBefore)
-        hideSpeedBoostOverlay()
-        restoreAfterSpeedBoost()
-    }
-
-    /** 长按已被识别为倍速：给 GestureDetector 补 CANCEL，避免松手后误触发单击。 */
-    private fun cancelSuppressedGesture() {
+    private fun cancelPointerTap() {
+        val detector = pointerTaps ?: return
         val now = android.os.SystemClock.uptimeMillis()
         val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
-        gesture.onTouchEvent(cancel)
-        cancel.recycle()
-    }
-
-    private fun cancelLongPress() {
-        longPressRunnable?.let { activity.window.decorView.removeCallbacks(it) }
-        longPressRunnable = null
-    }
-
-    private fun beginLongPress(event: MotionEvent) {
-        if (!longPressFingerDown) return
-        longPressDownX = event.x
-        longPressDownY = event.y
-        val runnable = Runnable {
-            longPressRunnable = null
-            startSpeedBoost()
-        }
-        longPressRunnable = runnable
-        activity.window.decorView.postDelayed(runnable, LONG_PRESS_MS)
-    }
-
-    private fun handleLongPressOutside(event: MotionEvent): Boolean {
-        if (!longPressFingerDown) return false
-        val moved = kotlin.math.abs(event.x - longPressDownX) > dp(10) ||
-            kotlin.math.abs(event.y - longPressDownY) > dp(10)
-        if (moved && !longPressTriggered) {
-            // 未达到长按阈值就滑走：立即取消计时，并交给外层翻页。
-            cancelLongPress()
-            longPressFingerDown = false
-            hideSpeedBoostOverlay()
-            return false
-        }
-        return longPressTriggered
+        try { detector.onTouchEvent(cancel) } finally { cancel.recycle() }
     }
 
     private fun buildControls(page: FrameLayout) {
@@ -844,13 +724,14 @@ class PhonePlayer(
         topBar = top
         // 全屏横屏时返回键即「退出全屏」，与第三方参考实现一致
         top.addView(iconButton(R.drawable.ic_back, 26, 44) {
-            if (fullscreen) exitFullscreenSkin() else activity.returnToDetailPhone()
+            if (fullscreen) exitFullscreenSkin() else playbackHost.returnToDetail()
         }, rowLp(dp(44), dp(48)))
         titleText = text("", 18f).apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
         }
         top.addView(titleText, rowLp(0, -2).apply { weight = 1f; leftMargin = dp(2) })
+        touchSurface?.clearEntry()?.let { top.addView(it, rowLp(-2, dp(44))) }
 
         // 横屏时在倍速左侧显示系统时间，由原生时钟自动按分钟刷新。
         currentTimeClock = TextClock(activity).apply {
@@ -868,7 +749,7 @@ class PhonePlayer(
         val speed = row().apply {
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(6), dp(10), dp(6))
-            setOnClickListener { activity.showPhoneSpeedPicker() }
+            setOnClickListener { playbackHost.showSpeedPicker() }
         }
         speed.addView(ImageView(activity).apply {
             setImageResource(R.drawable.ic_speed); setColorFilter(Color.WHITE)
@@ -876,8 +757,7 @@ class PhonePlayer(
         speedLabel = text("1×", 15f).apply { maxLines = 1 }
         speed.addView(speedLabel, rowLp(-2, -2))
         top.addView(speed, rowLp(-2, dp(44)))
-        val speedAnchor = speed
-        top.addView(iconButton(R.drawable.ic_more, 22, 44) { activity.showPhoneMoreMenu(speedAnchor) }, rowLp(dp(44), dp(44)))
+        top.addView(iconButton(R.drawable.ic_more, 22, 44) { playbackHost.showMore(speed) }, rowLp(dp(44), dp(44)))
         layer.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
     }
 
@@ -892,11 +772,10 @@ class PhonePlayer(
         bottom = bottomBar
 
         val info = column().apply { setPadding(dp(16), 0, dp(16), 0) }
-        portraitInfoContent = info
         val titleRow = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(2))
-            setOnClickListener { activity.showPhoneEpisodePicker() }
+            setOnClickListener { playbackHost.showEpisodePicker() }
         }
         seriesTitleText = text("", 18f).apply {
             setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
@@ -938,19 +817,7 @@ class PhonePlayer(
         info.addView(introRow, rowLp(-1, -2))
         bottomBar.addView(info, rowLp(-1, -2))
 
-        // 进度条：白色细线 + 小圆点（第三方参考实现 HongguoSeekBar 外观）
-        val seek = row().apply { setPadding(dp(16), dp(4), dp(16), dp(2)) }
-        val bar = PlaybackSeekBar(
-            activity,
-            trackColor = Color.argb(51, 255, 255, 255),
-            fillColor = Color.argb(166, 255, 255, 255),
-            thumbRadiusDp = 2.5f,
-            trackHeightDp = 1.5f,
-        ).apply { max = 1000 }
-        activity.bindPlaybackSeekBar(bar)
-        seekBar = bar
-        seek.addView(bar, rowLp(0, dp(36)).apply { weight = 1f })
-        bottomBar.addView(seek, rowLp(-1, -2))
+        bottomBar.addView(buildSeekTimeline(), rowLp(-1, -2))
 
         // 「选集 · 全N集」整行按钮 + 收藏；全屏入口独立放到横向视频下方。
         val actions = row().apply { setPadding(dp(16), dp(2), dp(16), dp(6)) }
@@ -958,7 +825,7 @@ class PhonePlayer(
             gravity = Gravity.CENTER_VERTICAL
             background = TvStyle.shape(activity, Color.rgb(0x15, 0x15, 0x15), radius = 10)
             setPadding(dp(16), 0, dp(12), 0)
-            setOnClickListener { activity.showPhoneEpisodePicker() }
+            setOnClickListener { playbackHost.showEpisodePicker() }
         }
         episodePickerText = text("选集 · 全${episodeCount}集", 15f).apply { maxLines = 1 }
         picker.addView(episodePickerText, rowLp(0, -2).apply { weight = 1f })
@@ -976,6 +843,7 @@ class PhonePlayer(
         actions.addView(favoriteButton, rowLp(dp(40), dp(40)).apply { leftMargin = dp(8) })
 
         bottomBar.addView(actions, rowLp(-1, -2))
+        touchSurface?.fadeDuringGesture(info, actions)
 
         layer.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -1011,29 +879,16 @@ class PhonePlayer(
         }
         bottom = bottomBar
 
-        val seek = row().apply { setPadding(dp(16), dp(4), dp(16), dp(2)) }
-        val bar = PlaybackSeekBar(
-            activity,
-            trackColor = Color.argb(51, 255, 255, 255),
-            fillColor = Color.argb(166, 255, 255, 255),
-            thumbRadiusDp = 2.5f,
-            trackHeightDp = 1.5f,
-        ).apply { max = 1000 }
-        activity.bindPlaybackSeekBar(bar)
-        seekBar = bar
-        seek.addView(bar, rowLp(0, dp(36)).apply { weight = 1f })
-        bottomBar.addView(seek, rowLp(-1, -2))
+        bottomBar.addView(buildSeekTimeline(), rowLp(-1, -2))
 
         val actions = row().apply { setPadding(dp(8), 0, dp(8), 0) }
         playPauseButton = ImageView(activity).apply {
             setImageResource(R.drawable.ic_play_arrow); setColorFilter(Color.WHITE)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            setOnClickListener { activity.togglePlaybackPhone() }
+            setOnClickListener { playbackHost.togglePlayback() }
         }
         actions.addView(playPauseButton, rowLp(dp(44), dp(44)))
 
-        timeText = text("00:00 / 00:00", 13f).apply { maxLines = 1 }
-        actions.addView(timeText, rowLp(-2, -2).apply { leftMargin = dp(4) })
 
         // 中间弹性留白：时间靠左，选集与退出靠右
         actions.addView(View(activity), rowLp(0, 1).apply { weight = 1f })
@@ -1047,7 +902,7 @@ class PhonePlayer(
                 setColor(Color.argb(38, 255, 255, 255))
                 cornerRadius = dp(8).toFloat()
             }
-            setOnClickListener { activity.showPhoneEpisodePicker() }
+            setOnClickListener { playbackHost.showEpisodePicker() }
         }
         actions.addView(fsEpisodeButton, rowLp(-2, dp(40)).apply { rightMargin = dp(8) })
 
@@ -1059,8 +914,28 @@ class PhonePlayer(
         }
         actions.addView(fullscreenButton, rowLp(dp(44), dp(44)))
         bottomBar.addView(actions, rowLp(-1, -2))
+        touchSurface?.fadeDuringGesture(actions)
 
         layer.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+    }
+
+    private fun buildSeekTimeline(): View {
+        val seek = FrameLayout(activity).apply { setPadding(dp(16), dp(4), dp(16), dp(2)) }
+        val times = row().apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        fun label(alignment: Int) = text("00:00", 13f).apply {
+            setSingleLine(true)
+            fontFeatureSettings = "tnum"
+            gravity = alignment or Gravity.CENTER_VERTICAL
+        }
+        positionText = label(Gravity.START).also { times.addView(it, rowLp(0, -2).apply { weight = 1f }) }
+        durationText = label(Gravity.END).also { times.addView(it, rowLp(0, -2).apply { weight = 1f }) }
+        seekTimes = times
+        seek.addView(times, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { bottomMargin = dp(24) })
+        val bar = PlaybackSeekBar(activity, trackColor = Color.argb(68, 255, 255, 255),
+            fillColor = Color.argb(204, 255, 255, 255), thumbRadiusDp = 2.5f, trackHeightDp = 2f)
+        seek.addView(bar, FrameLayout.LayoutParams(-1, dp(36), Gravity.BOTTOM))
+        bindSeekBar(bar)
+        return seek
     }
 
     /** 切换全屏后同步入口位置、退出图标与播放进度。 */
@@ -1069,73 +944,17 @@ class PhonePlayer(
         currentTimeClock?.visibility = if (fullscreen) View.VISIBLE else View.GONE
         fullscreenButton?.setImageResource(if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
         playPauseButton?.setImageResource(if (lastPlayRequested) R.drawable.ic_pause else R.drawable.ic_play_arrow)
-        timeText?.text = "${formatTime(lastPosition)} / ${formatTime(lastDuration)}"
+        if (seekBar?.scrubbing != true) updateTimeText()
     }
 
-    // ---------------- 触摸 ----------------
-
-    @SuppressLint("ClickableViewAccessibility")
-    private val touchListener = View.OnTouchListener { _, event ->
-        handleVideoTouch(event)
-        true
-    }
-
-    /** 视频区触摸：长按计时与原有轻点/双击共用同一套事件，长按触发后吞掉抬手。 */
-    private fun handleVideoTouch(event: MotionEvent) {
-        // 普通短按先把事件交给 GestureDetector，再清理长按临时状态。
-        // 若先 finishSpeedBoost() 就会先改一次显隐，接着 onSingleTapConfirmed
-        // 又改一次，表现成“隐藏后马上显示”。
-        if (!longPressTriggered) {
-            gesture.onTouchEvent(event)
-        }
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                longPressFingerDown = true
-                longPressTriggered = false
-                beginLongPress(event)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!longPressTriggered) handleLongPressOutside(event)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasBoosted = longPressTriggered || longPressSpeedActive || longPressLocked
-                cancelLongPress()
-                longPressFingerDown = false
-                if (wasBoosted) finishSpeedBoost(restore = true)
-            }
-        }
-    }
-
-    // 分页手势由外层 PhoneEpisodePager 拦截，视频区仅处理轻点和双击。
-    private val gesture: GestureDetector by lazy {
-        GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                // 轻点画面 = 切换控件显隐，进入 / 退出沉浸式观看（横竖屏皮肤一致）
-                toggleUiToggleNow()
-                return true
-            }
-
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                // 双击画面 = 播放 / 暂停（暂停时正中还有个大播放键）
-                activity.togglePlaybackPhone()
-                return true
-            }
-        })
-    }
-
-    // ---------------- 操作 ----------------
-
-    /** 轻点画面切换控件显隐：每次确认的单击严格切换一次。 */
-    private fun toggleUiToggleNow() {
-        setUiHidden(!uiHidden)
-    }
-
-    /** 明确设置沉浸状态；单击、长按倍速和恢复流程共用同一套显隐逻辑。 */
+    /** 无操作收起与鼠标显隐使用此入口；手势淡出不改这个布局状态。 */
     private fun setUiHidden(hidden: Boolean) {
         if (controls == null) return
         uiHidden = hidden
+        seekBar?.isClickable = !hidden
+        if (hidden) {
+            cancelPlaybackGesture()
+        }
         // 横屏全屏的弹幕跟着控件一起进出：控件在时让位，沉浸时才铺到标题栏位置
         syncDanmakuWithControls()
         listOfNotNull(controls, topBar).forEach { layer ->
@@ -1148,6 +967,7 @@ class PhonePlayer(
                     .withEndAction {
                         // 以当前沉浸状态为准，避免旧动画把已经重新显示的控件藏掉。
                         if (uiHidden) layer.visibility = View.GONE
+                        playbackTouch?.refreshFeedback()
                     }
                     .start()
             } else {
@@ -1158,7 +978,8 @@ class PhonePlayer(
                     .start()
             }
         }
-        activity.scheduleHideHud()
+        playbackTouch?.refreshFeedback()
+        playbackHost.controlsChanged()
     }
 
     /**
@@ -1180,10 +1001,7 @@ class PhonePlayer(
 
     /** 收藏按钮：与详情页共用 library.toggle，图标即时切换。 */
     private fun toggleFavorite() {
-        val series = activity.phoneCurrentSeries ?: return
-        activity.phoneFavoriteMonitor.stop()
-        val saved = activity.phoneLibrary.toggle(series)
-        if (saved) activity.phoneLibrary.observeFavorite(series.id, episodeCount, System.currentTimeMillis(), acknowledge = true)
+        val saved = playbackHost.toggleFavorite(episodeCount) ?: return
         setFavorite(saved)
         PhoneUi.toast(activity, if (saved) "已收藏" else "已取消收藏")
     }
@@ -1193,13 +1011,10 @@ class PhonePlayer(
      * 同步更新皮肤，方向回调到达后沿用这套控件重新测量。
      */
     fun enterFullscreenFromButton() {
-        if (fullscreen || activity.currentPhonePlayer !== this) return
+        if (fullscreen || !playbackHost.isCurrent(this)) return
         fullscreen = true
-        activity.enterFullscreenPhone()
         applyFullscreenUi()
-        activity.applyPhoneFullscreen(true)
-        // 设备本来就是横着的，或系统忽略方向请求时，可能没有方向回调。
-        if (!activity.phonePlayerIsFullscreenSkin()) activity.rebuildPhonePlayerForLayout()
+        playbackHost.enterFullscreen()
     }
 
     /**
@@ -1208,10 +1023,10 @@ class PhonePlayer(
      * `exitFullscreenPhone()` 可能直接替换本实例的控件，所以先刷新退出状态。
      */
     fun exitFullscreenSkin() {
-        if (!fullscreen || activity.currentPhonePlayer !== this) return
+        if (!fullscreen || !playbackHost.isCurrent(this)) return
         fullscreen = false
         applyFullscreenUi()
-        activity.exitFullscreenPhone()
+        playbackHost.exitFullscreen()
     }
 
     /** 返回键在全屏播放时退出全屏（与第三方参考实现相同），由 MainActivity 的 goBack 调用。 */
@@ -1219,10 +1034,12 @@ class PhonePlayer(
 
     // ---------------- 小工具 ----------------
 
-    /** 毫秒 → mm:ss（与电视版 HUD 的时间文案一致）。 */
-    private fun formatTime(millis: Long): String {
-        val seconds = millis.coerceAtLeast(0) / 1000
-        return "%02d:%02d".format(seconds / 60, seconds % 60)
+    private fun updateTimeText(position: Long = lastPosition, duration: Long = lastDuration) {
+        val current = playbackGestureTime(position)
+        val total = playbackGestureTime(duration)
+        positionText?.takeIf { it.text != current }?.text = current
+        durationText?.takeIf { it.text != total }?.text = total
+        touchSurface?.updateGestureTimes(current, total)
     }
 
     /** 图标按钮：图片按 [sizeDp] 显示，外面留足 [touchDp] 的点击区。 */
@@ -1238,6 +1055,10 @@ class PhonePlayer(
     private fun rowLp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
 
     private fun clearRefs() {
+        cancelPlaybackGesture(resetLock = true)
+        playbackTouch = null; seekHud = null; touchSurface = null; pointerTaps = null
+        observedVideoFrame?.removeOnLayoutChangeListener(videoFrameListener)
+        observedVideoFrame = null
         episodePager?.release(); episodePager = null
         controls?.animate()?.cancel(); topBar?.animate()?.cancel()
         episodePlaceholder = null; displayedEpisodeId = null
@@ -1247,24 +1068,15 @@ class PhonePlayer(
         topInsetPx = 0
         topBar = null; bottom = null; titleText = null; speedLabel = null; currentTimeClock = null
         seriesTitleText = null; introText = null; introToggle = null; episodePickerText = null
-        playPauseButton = null; timeText = null; fsEpisodeButton = null
+        playPauseButton = null; fsEpisodeButton = null
+        positionText = null; durationText = null; seekTimes = null
         seekBar = null; favoriteButton = null; fullscreenButton = null; portraitFullscreenButton = null
         centerPlay = null; buffering = null; seekStatus = null; errorBlock = null; errorText = null
-        speedBoostImmersivePending?.let { portraitInfoContent?.removeCallbacks(it) }
-        speedBoostImmersivePending = null
-        speedBoostOverlay = null; speedBoostLabel = null; portraitInfoContent = null
-        speedBoostAreaTop = 0; speedBoostAreaBottom = 0
-        cancelLongPress(); longPressFingerDown = false; longPressTriggered = false
-        longPressLocked = false; longPressSpeedActive = false
     }
 
     private companion object {
         /** 弹幕层上沿：标题栏高度（dp），与顶部栏的视觉高度对齐。 */
         const val DANMAKU_TOP_DP = 52
-        /** 长按触发阈值与固定倍速。 */
-        const val LONG_PRESS_MS = 420L
-        const val SPEED_BOOST = 2f
-        val SPEED_BOOST_COLOR = Color.rgb(255, 214, 64)
         /** 弹幕层的 view tag：Insets 变化后按它找回来重设上边距。 */
         const val TAG_DANMAKU = "phone-danmaku-layer"
     }

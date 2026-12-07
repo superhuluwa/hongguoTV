@@ -64,3 +64,25 @@ class SleepTimer(private val now: ()->Long) {
     fun label(): String = remainingMillis()?.let { "${(it+59_999)/60_000} 分钟后" }
         ?: if(episodesLeft>0) "再播完 $episodesLeft 集" else "关闭"
 }
+
+enum class SleepCloseOption(val label: String, private val minutes: Int = 0) {
+    OFF("取消定时"),
+    MINUTES_15("15 分钟", 15),
+    MINUTES_30("30 分钟", 30),
+    MINUTES_60("60 分钟", 60),
+    MINUTES_90("90 分钟", 90),
+    CURRENT_EPISODE("播完本集");
+
+    fun applyTo(timer: SleepTimer) {
+        when (this) {
+            OFF -> timer.cancel()
+            CURRENT_EPISODE -> timer.afterEpisodes(1)
+            else -> timer.afterMinutes(minutes)
+        }
+    }
+
+    companion object {
+        fun status(timer: SleepTimer): String =
+            if (timer.episodesLeft == 1) CURRENT_EPISODE.label else timer.label()
+    }
+}

@@ -307,6 +307,8 @@ class MainActivity: Activity() {
     private lateinit var extras: PlaybackExtras
     private lateinit var mediaSession: TvMediaSession
     private val sleepTimer=SleepTimer { android.os.SystemClock.elapsedRealtime() }
+    private var sleepExitPlayback=false
+    private val finishingEpisodeForSleep get()=sleepExitPlayback && sleepTimer.episodesLeft==1
     private var sleepStopped=false
     private var playerView: PlayerView?=null
     private var danmakuView: DanmakuView?=null
@@ -598,10 +600,15 @@ class MainActivity: Activity() {
     private var panel=false
     /** 按住屏幕或按键期间暂停自动收起，松开后重新计算无操作时间。 */
     private var playbackTouchActive=false
+    internal var playbackClearScreen=false
+        private set
+    private var widePlaybackSurface: PlaybackTouchSurface?=null
+    private var widePlaybackTouch: PlaybackTouch?=null
     private var playbackKeyActive=false
     /** TV 播放菜单里的常驻状态文字，用来承载控制条自动收起所需的「已暂停」指示。 */
     private var tvPlaybackStatus: TextView?=null
     private var tvPlaybackMenu: TvPlaybackMenu?=null
+    private var tvPlaybackChrome: TvPlaybackChrome?=null
     private var tvPlaybackHeader: LinearLayout?=null
     private var sleepButton: TextView?=null
     /** 手机始终显示退出按钮；电视在使用鼠标时显示，见 [TvPointer]。 */
@@ -635,9 +642,11 @@ class MainActivity: Activity() {
             if(!foreground || isDestroyed) return
             if(screen=="player") {
                 if(sleepTimer.poll()) stopForSleep()
+            } else checkSleepInPlaybackSettings()
+            if(screen=="player") {
                 if(phonePlayerLayout()) refreshPhonePlayer() else {
                     refreshTvPlaybackLoading()
-                    if(hud.visibility==View.VISIBLE) updatePlaybackText()
+                    if(hud.visibility==View.VISIBLE || playbackClearScreen) updatePlaybackText()
                 }
                 // 三段缓存条带也要跟着每秒刷新：切集后它对应的「下 1/2/3 集」变了，
                 // 下载进度也在持续变化。只在条带已挂载时做，其他页面零开销。
@@ -646,7 +655,7 @@ class MainActivity: Activity() {
                 checkTvVideoFirstFrame()
                 maybePrefetch()
                 val p=player; val data=detail
-                if(p!=null && data!=null && playbackReady && !playError && outroSkipSeconds>0 && !outroTriggered && p.isPlaying) {
+                if(p!=null && data!=null && playbackReady && !playError && outroSkipSeconds>0 && !outroTriggered && p.isPlaying && !finishingEpisodeForSleep) {
                     val remaining=p.duration-p.currentPosition
                     if(p.duration>0 && remaining in 0..outroSkipSeconds*1000L) {
                         outroTriggered=true
@@ -4389,6 +4398,9 @@ class MainActivity: Activity() {
         val reuse=screen=="player" && player!=null && playerView!=null && !recovering && !playError
         library.setWatched(data.series.id,false)
         val selectedIndex=index.coerceIn(0,data.episodes.lastIndex)
+        if(screen=="player" && selectedIndex!=episodeIndex && finishingEpisodeForSleep) {
+            sleepTimer.cancel(); sleepExitPlayback=false
+        }
         val restarting=screen=="player" && selectedIndex==episodeIndex
         val retrying=recovering || playError
         val prefetched=if(!retrying) ensurePlaybackCache().peek(data.episodes[selectedIndex],effectiveQuality()) else null
@@ -4404,6 +4416,7 @@ class MainActivity: Activity() {
             video?.setPlaybackActive(false); video=null
             main.removeCallbacks(hideHud)
         } else releasePlayer(preservePlaybackCache=true)
+        cancelTouchGestures(resetLock=true)
         if(retrying) ensurePlaybackCache().invalidate(data.episodes[selectedIndex])
         // 播放页不展示海报，但返回详情仍要复用同一张位图；清理解绑即可，位图由内存回调统一回收。
         artwork.clearPage()
@@ -4521,8 +4534,17 @@ class MainActivity: Activity() {
                     if(fromIndex in data.episodes.indices) {
                         library.save(WatchProgress(data.series,data.episodes[fromIndex],fromIndex,fromDuration,fromDuration,true,System.currentTimeMillis()),syncNow=true)
                     }
+                    if(sleepExitPlayback && sleepTimer.episodeEnded()) {
+                        // The previous episode is saved above; do not write the new item's position over it.
+                        episodeKey(fromIndex)?.let(episodePositions::remove)
+                        playbackReady=false
+                        stopForSleep(false)
+                        return
+                    }
                     val nextVideo=queuedVideo
                     val oldVideo=video
+                    stopFastForward(refreshUi=false)
+                    cancelTouchGestures(resetLock=true)
                     episodeIndex=queuedIndex.coerceIn(0,data.episodes.lastIndex); group=episodeIndex/20
                     video=nextVideo; playerVideo=nextVideo; quality=nextVideo?.info?.quality.orEmpty()
                     queuedNextId=""; queuedIndex=-1; queuedVideo=null; queuedFromIndex=-1; queuedFromDuration=0
@@ -4534,7 +4556,6 @@ class MainActivity: Activity() {
                     recovery.reset(); autoRecovery=false; cancelRecovery()
                     downgradeEpisode=nextId; downgradeCount=0
                     resetPlaybackSeek()
-                    stopFastForward(refreshUi=false)
                     startPosition=0; outroTriggered=false
                     outroSkipSeconds=library.skipMark(data.series.id)?.outroSeconds ?: 0
                     // 交接只更新逐集状态，保留用户暂停、生命周期暂停与定时停止的播放意图。
@@ -4542,7 +4563,6 @@ class MainActivity: Activity() {
                     playbackTitle.text="${data.series.title}  ·  第 ${episodeIndex+1} 集"
                     // 自然连播沿用视频输出，Media3 不保证为每集再次发送首帧回调。
                     // 同步标题与集号时保留连续画面，避免重新盖上封面后一直等不到回调。
-                    if(phonePlayerLayout()) phonePlayer?.restoreSpeedBeforeEpisodeChange()
                     if(phonePlayerLayout()) phonePlayer?.updateEpisode(data,waitForFirstFrame=false)
                     progressBar.progress=0
                     oldVideo?.setPlaybackActive(false)
@@ -4558,7 +4578,7 @@ class MainActivity: Activity() {
                     if(p.playbackState==Player.STATE_READY) markReady() else if(hud.visibility==View.VISIBLE) updatePlaybackText()
                     syncMediaSession()
                     maybePrefetch()
-                    if(sleepTimer.episodeEnded()) { stopForSleep(false); return }
+                    if(!sleepExitPlayback && sleepTimer.episodeEnded()) { stopForSleep(false); return }
                 }
                 override fun onVideoSizeChanged(videoSize: VideoSize) {
                     if(active()) updatePhoneVideoPosition(videoSize)
@@ -4633,12 +4653,7 @@ class MainActivity: Activity() {
     private fun mountPlaybackLayout(data: Detail, existingDanmaku: DanmakuView?=null): PlayerView {
         root.setBackgroundColor(Color.BLACK)
         // 横竖屏共用竖屏已采用的 TextureView，视频输出不再随页面方向切换类型。
-        val view=(layoutInflater.inflate(R.layout.playback_player_view,root,false) as PlayerView).apply {
-            useController=false; resizeMode=frameResizeMode(); isFocusable=false
-            setKeepContentOnPlayerReset(true); setShutterBackgroundColor(Color.BLACK)
-            // 加载圈由页面按首帧与缓冲回调统一控制，沿用竖屏的加载流程。
-            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-        }
+        val view=playbackVideoView(this,root,frameResizeMode())
         playerView=view
         val danmakuLayer=existingDanmaku ?: DanmakuView(this).apply {
             setBlockedFilter { text -> extras.blocks(text) }
@@ -4667,82 +4682,43 @@ class MainActivity: Activity() {
             progressBar=PlaybackSeekBar(this).apply { max=1000; visibility=View.GONE }
             recoverySpinner=ProgressBar(this,null,android.R.attr.progressBarStyle).apply { DrawableCompat.setTint(indeterminateDrawable,accent); visibility=View.GONE }
         } else {
-            root.addView(view,FrameLayout.LayoutParams(-1,-1))
+            val surface=if(TouchControls.isHandheld(this)) PlaybackTouchSurface(this,
+                isClear={ playbackClearScreen },
+                canClear={ playbackFirstFrameRendered && !playError && episodePanel==null && TvDialog.topmostDialog()==null },
+                onClearChanged=::setPlaybackClearScreen) else null
+            widePlaybackSurface=surface
+            val layout=surface ?: root
+            if(surface!=null) root.addView(surface,FrameLayout.LayoutParams(-1,-1))
+            layout.addView(view,FrameLayout.LayoutParams(-1,-1))
             if(danmakuLayer.visibility==View.INVISIBLE) danmakuLayer.visibility=View.VISIBLE
-            root.addView(danmakuLayer,FrameLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*.38f).toInt(),Gravity.TOP).apply { topMargin=dp(12) })
-            tvPauseButton=ImageButton(this).apply {
-                setImageResource(R.drawable.ic_pause)
-                scaleType=ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(18),dp(18),dp(18),dp(18))
-                background=GradientDrawable().apply {
-                    shape=GradientDrawable.OVAL
-                    setColor(Color.argb(150,11,15,24))
-                    setStroke(dp(1),Color.argb(110,255,255,255))
-                }
-                contentDescription="已暂停，点击继续播放"
-                isFocusable=false; isFocusableInTouchMode=false
-                setOnClickListener { requestPlayback(true) }
-                visibility=View.GONE
-            }.also { root.addView(it,FrameLayout.LayoutParams(dp(80),dp(80),Gravity.CENTER)) }
-            // 参考 TV 播放器的底部渐变信息区，颜色独立于浏览页主题，保证画面上的文字清晰。
-            val chromeInset=dp(if(widthDp()<700) 20 else 36)
-            hud=column().apply {
-                setPadding(chromeInset,dp(14),chromeInset,dp(if(heightDp()<450) 10 else 14))
-                background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.TRANSPARENT,Color.argb(220,11,15,24),Color.argb(250,11,15,24)))
-            }
-            playbackTitle=text("",if(widthDp()<700) 19f else 23f,Color.WHITE).apply {
-                maxLines=1; ellipsize=TextUtils.TruncateAt.END; setTypeface(null,Typeface.BOLD)
-            }
-            val titleRow=row().apply { gravity=Gravity.CENTER_VERTICAL }
-            titleRow.addView(playbackTitle,lp(0,-2).apply { weight=1f })
-            val exitPlay=text("✕ 退出",13f,Color.rgb(188,198,214)).apply {
-                isFocusable=false; isClickable=true
-                setPadding(dp(12),dp(6),dp(12),dp(6))
-                background=TvVisual.row(this@MainActivity,false)
-                setOnClickListener { returnToDetail() }
-                visibility=View.GONE
-            }
-            playerExit=exitPlay
-            titleRow.addView(exitPlay,lp(-2,-2))
-            // 系统时钟自动按分钟刷新，两个格式都指定 HH:mm，始终使用 24 小时制。
-            val clock=TextClock(this).apply {
-                format12Hour="HH:mm"; format24Hour="HH:mm"
-                textSize=if(widthDp()<700) 16f else 18f
-                setTextColor(Color.WHITE); includeFontPadding=false; setSingleLine(true)
-                gravity=Gravity.END or Gravity.CENTER_VERTICAL
-            }
-            titleRow.addView(clock,lp(-2,-2).apply { leftMargin=dp(16) })
-            // 剧名和当前集数独立放在顶部，底部仅保留播放进度与操作菜单。
-            tvPlaybackHeader=column().apply {
-                setPadding(chromeInset,dp(if(heightDp()<450) 12 else 16),chromeInset,dp(20))
-                background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.argb(215,11,15,24),Color.argb(150,11,15,24),Color.TRANSPARENT))
-                addView(titleRow)
-                visibility=View.GONE
-            }.also { root.addView(it,FrameLayout.LayoutParams(-1,-2,Gravity.TOP)) }
-            val stateRow=row().apply { setPadding(0,dp(4),0,dp(3)) }
-            playbackText=text("",13f,Color.rgb(188,198,214)).apply { maxLines=2 }
-            stateRow.addView(playbackText,lp(0,-2).apply { weight=1f; rightMargin=dp(14) })
-            playbackStatus=text("",12f,Color.rgb(255,183,133)).apply { maxLines=1; ellipsize=TextUtils.TruncateAt.END }
-            stateRow.addView(playbackStatus,lp(-2,-2))
-            hud.addView(stateRow)
-            // 保留宽触摸命中区，轨道按参考 TV 样式使用细线与暖橙定位点。
-            progressBar=PlaybackSeekBar(this,trackColor=Color.argb(70,255,255,255),fillColor=TvStyle.accent,
-                thumbRadiusDp=4f,trackHeightDp=3f).apply { max=1000 }
-            bindPlaybackSeekBar(progressBar)
-            hud.addView(progressBar,lp(-1,dp(38)))
+            layout.addView(danmakuLayer,FrameLayout.LayoutParams(-1,(resources.displayMetrics.heightPixels*.38f).toInt(),Gravity.TOP).apply { topMargin=dp(12) })
+            val chrome=TvPlaybackChrome(this,layout,accent,{ requestPlayback(true) },{ returnToDetail() },::bindPlaybackSeekBar)
+            tvPlaybackChrome=chrome
+            tvPauseButton=chrome.pauseButton
+            hud=chrome.hud
+            playbackTitle=chrome.title
+            playerExit=chrome.exit
+            tvPlaybackHeader=chrome.header
+            playbackText=chrome.state
+            playbackStatus=chrome.status
+            progressBar=chrome.progress
+            controls=chrome.controls
+            recoverySpinner=chrome.spinner
             // 鼠标一动就显示退出按钮；遥控一按（见 dispatchKeyEvent）再收回去
             TvPointer.onHover(root) { if(!mouseSeen) { mouseSeen=true; refreshPointerUi() } }
-            controls=column().apply { visibility=View.GONE }
-            hud.addView(controls,lp(-1,-2).apply { topMargin=dp(4) })
-            // 转圈单独挂在根布局正中央，不占底部 HUD 空间；播放失败自动重试时才可见。
-            recoverySpinner=ProgressBar(this,null,android.R.attr.progressBarStyle).apply { DrawableCompat.setTint(indeterminateDrawable,accent); visibility=View.GONE }
-            root.addView(recoverySpinner,FrameLayout.LayoutParams(dp(56),dp(56),Gravity.CENTER))
-            root.addView(ScrollView(this).apply { isVerticalScrollBarEnabled=false; addView(hud) },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
             // 屏幕最底部缓存状态条：三段对应下 1/2/3 集
             cacheStripSegments=buildCacheStrip()
-            root.addView(cacheStripHost(),FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+            layout.addView(cacheStripHost(),FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+            if(surface!=null) {
+                widePlaybackTouch=surface.bindPlaybackTouch(this,::gestureSeekWindow,::gestureSeekTo,
+                    playing={ player?.isPlaying==true }, speed=::phonePlaybackSpeed, onSpeed=::setGesturePlaybackSpeed,
+                    onTap=::toggleTouchPlaybackHud, onClearTap=::togglePlayback, onDoubleTap=::togglePlayback,
+                    canStart={ screen=="player" && foreground && hasWindowFocus() && !playError && !ffActive &&
+                        episodePanel==null && TvDialog.topmostDialog()==null },
+                    onEpisode={ skipEpisode(it) }, episodeHint={ playbackEpisodeHint(it,episodeIndex,data.episodes.size) },
+                    onPreviewChanged=::updatePlaybackText, onInteraction=::scheduleHideHud)
+                surface.videoOnlyChild=view.takeIf { playbackClearScreen }
+            }
             refreshCacheStrip()
         }
         return view
@@ -5027,7 +5003,7 @@ class MainActivity: Activity() {
         if(isDestroyed || screen!="player" || playError || queuedNextId.isNotEmpty()) return
         val p=player ?: return; val data=detail ?: return
         val session=playbackSession ?: return
-        if(!foreground || !p.isPlaying || !library.autoNext || sleepStopped || pausedForLifecycle || episodePanel!=null) return
+        if(!foreground || !p.isPlaying || !library.autoNext || sleepStopped || finishingEpisodeForSleep || pausedForLifecycle || episodePanel!=null) return
         if(episodeIndex>=data.episodes.lastIndex || episodeStartPosition(episodeIndex+1)>0) return
         if(data.episodes[episodeIndex]!=p.currentMediaItem?.mediaId || data.episodes[episodeIndex+1]!=id) return
         if(effectiveQuality()!=quality) return
@@ -5048,7 +5024,7 @@ class MainActivity: Activity() {
         if(foreground && screen=="player") scheduleDiskCache()
         val p=player ?: return; val data=detail ?: return
         val session=playbackSession ?: return
-        if(queuedNextId.isNotEmpty() && (!library.autoNext || sleepStopped)) dropQueuedNext(preserveCurrent=true)
+        if(queuedNextId.isNotEmpty() && (!library.autoNext || sleepStopped || finishingEpisodeForSleep)) dropQueuedNext(preserveCurrent=true)
         if(!foreground || !p.playWhenReady || playError || sleepStopped || pausedForLifecycle || video==null) return
         // 电视先让当前集出画面并积累三秒缓冲，再准备相邻集的地址、索引和媒体样本。
         // 仅限制 Media3 样本预载仍会提前发起取址与分块读取，在低性能电视上挤占起播资源。
@@ -5132,7 +5108,9 @@ class MainActivity: Activity() {
         retryPosition=currentPosition().coerceAtLeast(0); retryAutoplay=requestedAutoplay && !sleepStopped
         saveProgress(); cancelRecovery(); cancelPrefetch()
         // 失败时默认先把按钮都藏起来，只留转圈；只有「自动重试彻底走不通」才把手动面板摆出来。
-        playError=true; player?.pause(); refreshTvPauseButton(); progressBar.visibility=View.GONE; hud.visibility=View.VISIBLE
+        playError=true
+        cancelTouchGestures(resetLock=true)
+        player?.pause(); refreshTvPauseButton(); progressBar.visibility=View.GONE; hud.visibility=View.VISIBLE
         tvPlaybackHeader?.visibility=View.VISIBLE
         controls.removeAllViews(); controls.visibility=View.GONE; recoverySpinner?.visibility=View.GONE; panel=true
         val incompatible=problem is UnplayableVideoException
@@ -5183,12 +5161,15 @@ class MainActivity: Activity() {
             // 本集放不出来时用户最想做的往往是退回上一集，只给「下一集」等于把人往前逼。
             // 上一集按钮放在最前：点错了也能原路退回去，自动跳集期间同样可用来打断。
             val prev=if(hasPrev) addButton(actions,"播放上一集") { playEpisode(episodeIndex-1,savedPosition(episodeIndex-1)) } else null
-            if(hasNext && extras.autoSkipUnplayable && incompatibleSkips<5 && !tvTools.algorithmPickerShowing) {
+            if(hasNext && extras.autoSkipUnplayable && incompatibleSkips<5 && !tvTools.algorithmPickerShowing && !finishingEpisodeForSleep) {
                 // 整批集数可能都是不可解码片源：最多连跳 5 集，避免无限空转
                 incompatibleSkips++
                 playbackText.text="本集片源暂不兼容，自动跳过 · 已跳过 $incompatibleSkips 集"
                 addButton(actions,"返回选集") { returnToDetail(true) }
-                val job=Runnable { skipUnplayableJob=null; if(foreground && screen=="player" && playError) playEpisode(episodeIndex+1) }
+                val job=Runnable {
+                    skipUnplayableJob=null
+                    if(foreground && screen=="player" && playError && !finishingEpisodeForSleep) playEpisode(episodeIndex+1)
+                }
                 skipUnplayableJob=job
                 main.postDelayed(job,1200)
             } else {
@@ -5221,12 +5202,20 @@ class MainActivity: Activity() {
         showManualRecoveryPanel(incompatible=false,decoding=false)
     }
     private fun hidePlaybackOverlay() {
+        widePlaybackTouch?.cancelGesture()
         cancelPendingSeek()
+        if(::progressBar.isInitialized) progressBar.cancelScrub()
         main.removeCallbacks(hideHud)
         panel=false; controls.visibility=View.GONE; controls.clearFocus(); hud.visibility=View.GONE
         tvPlaybackHeader?.visibility=View.GONE
+        widePlaybackTouch?.refreshFeedback()
     }
     /** 播放屏鼠标手势：垂直滑动换集（仿红果原版，不弹选集面板），单击呼出/收起控制条。挂在根布局上，非播放屏直接放行。 */
+    private fun toggleTouchPlaybackHud() {
+        if(screen!="player" || playError || playbackClearScreen) return
+        if(hud.visibility==View.VISIBLE && panel) hidePlaybackOverlay() else showPanel()
+    }
+
     private fun setupMouseGestures() {
         val gestures=object: GestureDetector.SimpleOnGestureListener() {
             private var locked=false; private var total=0f
@@ -5291,10 +5280,13 @@ class MainActivity: Activity() {
     }
 
     private fun canAutoHideHud(): Boolean {
+        if(playbackClearScreen) return false
         if(resources.configuration.orientation!=android.content.res.Configuration.ORIENTATION_LANDSCAPE) return false
         if(playbackTouchActive || playbackKeyActive || ffActive || touchSeekBar!=null || pendingSeek!=null || seekInProgress) return false
         if(!hasWindowFocus() || TvDialog.topmostDialog()!=null || episodePanel!=null || phoneEpisodeSheet!=null) return false
         if(phonePlayerLayout()) return phonePlayer?.canAutoHideControls()==true
+        if(progressBar.touchActive || progressBar.scrubbing || widePlaybackTouch?.tracking==true ||
+            widePlaybackTouch?.showingFeedback==true) return false
         // 常规操作菜单可随进度条收起；错误恢复和播放结束面板继续保留。
         return hud.visibility==View.VISIBLE && (!panel || tvPlaybackMenu?.isAttachedToWindow==true)
     }
@@ -5329,21 +5321,30 @@ class MainActivity: Activity() {
         tvPlaybackHeader?.visibility=View.VISIBLE
         // 显示播放控件时同步最新缓存进度。
         refreshCacheStrip()
-        updatePlaybackText(); scheduleHideHud()
+        updatePlaybackText(); widePlaybackTouch?.refreshFeedback(); scheduleHideHud()
     }
     private fun updatePlaybackText() {
         refreshTvPauseButton()
         val tvMenu=tvPlaybackMenu?.takeIf { it.parent===controls }
         if(tvMenu!=null) {
             val danmakuOn=library.danmaku
-            tvMenu.update(PlaybackSpeed.label(effectiveSpeed()),quality.ifBlank { "${effectiveQuality()}P" },danmakuOn)
+            tvMenu.update(PlaybackSpeed.label(phonePlaybackSpeed()),quality.ifBlank { "${effectiveQuality()}P" },danmakuOn)
         }
         refreshTvPlaybackStatus()
         sleepButton?.text="定时 ${sleepTimer.label()}"
         if(screen!="player" || playError) return
-        progressBar.isEnabled=seekablePlayer()!=null
+        val seekable=seekablePlayer()!=null
+        progressBar.isEnabled=seekable
+        if(!seekable) widePlaybackTouch?.takeIf { it.seekPreview!=null }?.cancelGesture()
         // 拖动进度条时别用播放位置盖掉「定位到 12:34」：手指还按着，文字每秒跳回去像坏了
         if(progressBar.scrubbing) return
+        val p=player
+        val duration=p?.duration?.coerceAtLeast(0L) ?: 0L
+        val preview=if(seekable) widePlaybackTouch?.seekPreview?.position ?: pendingSeek else null
+        val position=preview ?: p?.currentPosition ?: 0L
+        tvPlaybackChrome?.updateTimes(position,duration)
+        progressBar.progress=seekBarProgress(position,duration)
+        progressBar.bufferedProgress=seekBarProgress(p?.bufferedPosition ?: 0L,duration)
         val danmakuOn=library.danmaku
         playbackStatus.text=listOfNotNull(quality.ifBlank { null },PlaybackSpeed.label(player?.playbackParameters?.speed ?: effectiveSpeed()),"弹幕 "+(if(danmakuOn) "开" else "关")).joinToString("   ·   ")
         if(sleepStopped) { playbackText.text="定时停止已生效 · 观看位置已保存 · 按播放可继续"; return }
@@ -5362,12 +5363,8 @@ class MainActivity: Activity() {
             playbackText.text=pauseHint+fetching
             return
         }
-        val p=player ?: return
-        val duration=p.duration.coerceAtLeast(0); val position=pendingSeek ?: p.currentPosition
-        val state=if (pendingSeek!=null) "定位到" else playbackStateLabel(p)
-        playbackText.text="$state  ·  ${formatTime(position)} / ${formatTime(duration)}"+(if(sleepTimer.active) "  ·  定时 ${sleepTimer.label()}" else "")
-        progressBar.progress=seekBarProgress(position,duration)
-        progressBar.bufferedProgress=seekBarProgress(p.bufferedPosition,duration)
+        val state=if(preview!=null) "定位到" else playbackStateLabel(p)
+        playbackText.text=state+(if(sleepTimer.active) "  ·  定时 ${sleepTimer.label()}" else "")
     }
     private fun requestPlayback(play: Boolean) {
         cancelPendingSeek()
@@ -5381,7 +5378,8 @@ class MainActivity: Activity() {
         else if(episodePanel==null) { if(player?.playbackState==Player.STATE_ENDED) player?.seekTo(0); player?.play() }
         refreshPhonePlayerNow()
         playerScreenOn=play; refreshScreenOn()
-        showHud(); updatePlaybackText(); syncMediaSession(); if(panel && episodePanel==null && tvPlaybackMenu?.isAttachedToWindow!=true) showPanel()
+        showHud(); updatePlaybackText(); syncMediaSession()
+        if(!playbackClearScreen && panel && episodePanel==null && tvPlaybackMenu?.isAttachedToWindow!=true) showPanel()
     }
     private fun togglePlayback()=requestPlayback(!playbackRequested())
 
@@ -5403,6 +5401,27 @@ class MainActivity: Activity() {
         p?.playbackState==Player.STATE_BUFFERING -> "缓冲中"
         p?.isPlaying==true -> "正在播放"
         else -> "等待播放"
+    }
+
+    internal fun gestureSeekWindow() = seekablePlayer()?.let { PlaybackSeekWindow(it.currentPosition,it.duration) }
+
+    internal fun gestureSeekTo(position: Long) {
+        stopFastForward(refreshUi=false)
+        seekTo(position)
+    }
+
+    internal fun setPlaybackClearScreen(clear: Boolean) {
+        if(screen!="player" || playbackClearScreen==clear) return
+        playbackClearScreen=clear
+        widePlaybackTouch?.cancelGesture()
+        if(clear) cancelPendingSeek()
+        phonePlayer?.setClearScreen(clear)
+        widePlaybackSurface?.videoOnlyChild=playerView.takeIf { clear }
+        if (clear) {
+            if (phonePlayerLayout()) refreshPhonePlayerNow() else updatePlaybackText()
+        }
+        applyPhoneSystemBars()
+        scheduleHideHud()
     }
 
     private fun seekablePlayer(): ExoPlayer? {
@@ -5428,14 +5447,15 @@ class MainActivity: Activity() {
                 stopFastForward(refreshUi=false)
             }
             val target=seekTarget((p.duration*ratio.toDouble()).toLong(),p.duration)
-            showSeekTime(bar,target,p)
+            if (phonePlayerLayout()) phonePlayer?.previewSeekTime(bar,target,p.duration)
+            else showSeekTime(bar,target,p)
         }
         bar.onScrubCommit=commit@{ ratio ->
-            if (touchSeekBar!==bar) return@commit
+            if(playbackClearScreen || !bar.isShown || (touchSeekBar!=null && touchSeekBar!==bar)) return@commit
             touchSeekBar=null
             val p=seekablePlayer()
             if (p==null) { cancelPendingSeek(); refreshAfterSeek(); return@commit }
-            seekTo((p.duration*ratio.toDouble()).toLong())
+            gestureSeekTo((p.duration*ratio.toDouble()).toLong())
         }
         bar.onScrubCancel={
             if (touchSeekBar===bar) {
@@ -5448,11 +5468,16 @@ class MainActivity: Activity() {
     }
 
     private fun showSeekTime(bar: PlaybackSeekBar,target: Long,p: ExoPlayer) {
+        if(playbackClearScreen) return
         main.removeCallbacks(hideHud)
         val time="${formatTime(target)} / ${formatTime(p.duration)}"
-        if (!phonePlayerLayout()) playbackText.text="定位到 $time"
-        val hint=seekTime ?: PlaybackSeekTime(root).also { seekTime=it }
-        hint.show(bar,(target.toDouble()/p.duration).toFloat(),time)
+        val chrome=tvPlaybackChrome?.takeIf { it.progress===bar }
+        if(chrome!=null) {
+            chrome.state.text="定位到"
+            chrome.updateTimes(target,p.duration)
+        }
+        val hint=seekTime ?: PlaybackSeekTime(widePlaybackSurface?.feedbackLayer ?: root).also { seekTime=it }
+        hint.show(bar,(target.toDouble()/p.duration).toFloat(),time,times=chrome?.times)
     }
 
     private fun cancelPendingSeek() {
@@ -5467,6 +5492,7 @@ class MainActivity: Activity() {
 
     private fun resetPlaybackSeek() {
         cancelPendingSeek()
+        if(::progressBar.isInitialized) progressBar.cancelScrub()
         seekInProgress=false
     }
 
@@ -5511,7 +5537,21 @@ class MainActivity: Activity() {
         mediaSession.update(data.series.title,episodeIndex,p?.duration?.coerceAtLeast(0) ?: 0,currentPosition(),
             p?.playbackParameters?.speed ?: effectiveSpeed(),state,adjacentEpisodeIndex(-1)!=null,adjacentEpisodeIndex(1)!=null,seekablePlayer()!=null)
     }
+    private fun checkSleepInPlaybackSettings(): Boolean {
+        if(screen!="settings" || !phoneSettingsFromPlayer || !sleepExitPlayback) return false
+        val due=sleepTimer.poll() || (finishingEpisodeForSleep &&
+            player?.playbackState==Player.STATE_ENDED && sleepTimer.episodeEnded())
+        if(due) stopForSleep()
+        return due
+    }
     private fun stopForSleep(saveCurrent: Boolean=true) {
+        if(sleepExitPlayback) {
+            requestedAutoplay=false; retryAutoplay=false; userPausedIntentionally=true
+            phoneSettingsFromPlayer=false; phoneSettingsFullscreen=false
+            returnToDetail()
+            Toast.makeText(this,"已定时关闭播放",Toast.LENGTH_SHORT).show()
+            return
+        }
         cancelPendingSeek()
         stopFastForward(refreshUi=false)
         sleepStopped=true; requestedAutoplay=false; retryAutoplay=false; pausedForLifecycle=true
@@ -5526,6 +5566,7 @@ class MainActivity: Activity() {
     private fun showSleepPicker(anchor: TextView) {
         val labels=listOf("关闭定时停止","15 分钟后","30 分钟后","60 分钟后","90 分钟后","本集播完","再播完 3 集","再播完 5 集")
         tvTools.choose("定时停止 · ${sleepTimer.label()}",labels,anchor,{ choice ->
+            sleepExitPlayback=false
             when(choice) { 0 -> sleepTimer.cancel(); in 1..4 -> sleepTimer.afterMinutes(listOf(15,30,60,90)[choice-1]); else -> sleepTimer.afterEpisodes(listOf(1,3,5)[choice-5]) }
             if(anchor.tag!="playback-settings") anchor.text="定时 ${sleepTimer.label()}"; updatePlaybackText(); showHud()
         })
@@ -6046,6 +6087,7 @@ class MainActivity: Activity() {
     private fun startFastForward() {
         val p=player ?: return
         if (ffActive || !playbackReady || !playbackRequested()) return
+        cancelTouchGestures()
         ffActive=true
         ffSpeedBefore=p.playbackParameters.speed
         p.setPlaybackSpeed(extras.longPressSpeed)
@@ -6057,6 +6099,17 @@ class MainActivity: Activity() {
         ffActive=false
         player?.setPlaybackSpeed(ffSpeedBefore)
         if (refreshUi) refreshAfterSeek()
+    }
+    private fun cancelTouchGestures(resetLock: Boolean=false) {
+        widePlaybackTouch?.cancelGesture(resetLock)
+        phonePlayer?.cancelPlaybackGesture(resetLock)
+    }
+
+    private fun setManualPlaybackSpeed(speed: Float) {
+        stopFastForward(refreshUi=false)
+        cancelTouchGestures(resetLock=true)
+        sessionSpeed=speed
+        player?.setPlaybackSpeed(speed)
     }
     /** TV 底部操作菜单与横向选集栏，菜单键和下键共用同一入口。 */
     private fun showPanel() {
@@ -6171,7 +6224,7 @@ class MainActivity: Activity() {
         }
         // 倍速：立即生效并停留在面板
         columns+=optionColumn("倍速",PlaybackSpeed.options.map(PlaybackSpeed::label),PlaybackSpeed.options.indexOf(effectiveSpeed())) { index,_ ->
-            sessionSpeed=PlaybackSpeed.options[index]; player?.setPlaybackSpeed(PlaybackSpeed.options[index])
+            setManualPlaybackSpeed(PlaybackSpeed.options[index])
             updatePlaybackText(); showQuickPanel()
         }
         // 弹幕开关与参数统一对全部剧集生效。
@@ -6270,8 +6323,7 @@ class MainActivity: Activity() {
         if(PhoneDialog.shouldUse(this)) {
             val dialog=PhoneDialog.choose(this,if(inPlayer) "本剧倍速" else "默认倍速",speeds.map(PlaybackSpeed::label),{ index ->
                 val speed=speeds[index]
-                if(inPlayer) sessionSpeed=speed else library.playbackSpeed=speed
-                if(inPlayer) player?.setPlaybackSpeed(speed)
+                if(inPlayer) setManualPlaybackSpeed(speed) else library.playbackSpeed=speed
                 if(anchor.tag!="playback-settings") anchor.text=(if(inPlayer) "倍速 " else "默认倍速  ·  ")+PlaybackSpeed.label(speed)
                 if(inPlayer) { updatePlaybackText(); refreshPhonePlayerNow() }
                 phoneRefreshSettingsValues()
@@ -6291,8 +6343,7 @@ class MainActivity: Activity() {
             val isCurrent=speed==current
             val item=button(PlaybackSpeed.label(speed)+(if(isCurrent) "   ·   当前" else ""),isCurrent) {
                 // 播放中就只改本次会话：用户临时调个倍速，不该改掉明天看别的剧的默认值
-                if(inPlayer) sessionSpeed=speed else library.playbackSpeed=speed
-                if(inPlayer) player?.setPlaybackSpeed(speed)
+                if(inPlayer) setManualPlaybackSpeed(speed) else library.playbackSpeed=speed
                 if(anchor.tag!="playback-settings") anchor.text=(if(inPlayer) "倍速 " else "默认倍速  ·  ")+PlaybackSpeed.label(speed)
                 if(inPlayer) updatePlaybackText()
                 dialog.dismiss()
@@ -6516,6 +6567,8 @@ class MainActivity: Activity() {
         danmakuView?.unbind(preserveActive)
     }
     private fun releasePlayer(preservePlaybackCache: Boolean=false) {
+        stopFastForward(refreshUi=false)
+        clearWidePlaybackTouch()
         tvPauseButton?.visibility=View.GONE; tvPauseButton=null
         tvPlaybackHeader?.visibility=View.GONE; tvPlaybackHeader=null
         cancelRecovery()
@@ -6523,9 +6576,8 @@ class MainActivity: Activity() {
         if(!preservePlaybackCache) cancelPrefetch()
         mediaSession.deactivate(); tvTools.close()
         main.removeCallbacks(menuLongRunnable); menuLongFired=false
-        ffActive=false; outroSkipSeconds=0; outroTriggered=false
-        // 手机长按倍速可能还没走到外壳重建：释放播放器前先恢复原倍速。
-        if(phonePlayer?.hasActiveSpeedBoost()==true) phonePlayer?.restoreSpeedBeforeEpisodeChange()
+        outroSkipSeconds=0; outroTriggered=false
+        phonePlayer?.restoreSpeedBeforeEpisodeChange()
         val wasForeground=foreground; foreground=false
         val oldPanel=episodePanel; episodePanel=null; oldPanel?.dismiss(); foreground=wasForeground
         // 手机竖屏选集弹层同样随播放器一起收掉，否则会浮在详情页上
@@ -6557,6 +6609,12 @@ class MainActivity: Activity() {
         stopDanmaku(); danmakuView=null
         playerScreenOn=false; refreshScreenOn()
     }
+    private fun clearWidePlaybackTouch() {
+        widePlaybackTouch?.cancelGesture(resetLock=true); widePlaybackTouch=null
+        widePlaybackSurface=null; tvPlaybackChrome=null
+        seekTime?.hide(); seekTime=null
+    }
+
     private fun returnToDetail(forceDetail: Boolean=false) {
         // 真正离开播放页才算一次播放会话结束：「只对当前这部剧生效」的档位、倍速、
         // 画面到这里全部作废。不能放进 releasePlayer()——换清晰度重播也会走那条路，
@@ -6564,8 +6622,10 @@ class MainActivity: Activity() {
         // 标记先于 releasePlayer 复位：release 里的方向交还要看它判断这次是不是全屏会话
         val wasFullscreen=phoneFullscreenPlayback
         phoneFullscreenPlayback=false
+        playbackClearScreen=false
+        resetPlaybackBrightness()
         resetPlaybackSession()
-        sleepTimer.cancel(); sleepStopped=false; saveProgress(); library.flush(); invalidatePage(); releasePlayer()
+        sleepTimer.cancel(); sleepExitPlayback=false; sleepStopped=false; saveProgress(); library.flush(); invalidatePage(); releasePlayer()
         // 全屏播放中直接退出播放页：屏幕还横着，先把方向交还「启动方向」，
         // 否则详情页会以横屏形态画出来、而手机页面本身只有竖屏那一套。
         // 跟随系统同样先锁竖屏再交还传感器，否则设备横着时系统不会自己转回来。
@@ -6925,6 +6985,7 @@ class MainActivity: Activity() {
     /** 手机播放页的集号镜像（PortraitDetail/PhonePlayer 读取，同步自 episodeIndex）。 */
     val phoneEpisodeIndex get() = episodeIndex
     val phonePlaybackReady get() = playbackReady
+    val phonePlaybackPlaying get() = player?.isPlaying==true && !ffActive
     /** 手机播放页当前剧集信息（PhonePlayer 收藏 / 切集后刷新用）。 */
     val phoneCurrentSeries get() = detail?.series
     /** PhonePlayer 进度条用的总时长（毫秒）；未就绪返回 0。 */
@@ -8093,8 +8154,9 @@ class MainActivity: Activity() {
     fun togglePlaybackPhone()=togglePlayback()
     /** 长按倍速只改当前会话，不写回全局/本剧设置；松手或解锁时恢复这里读到的值。 */
     fun phonePlaybackSpeed(): Float = player?.playbackParameters?.speed ?: effectiveSpeed()
-    fun setPhonePlaybackSpeed(speed: Float) {
-        if(screen=="player" && phonePlayer!=null) player?.setPlaybackSpeed(speed)
+    fun setPhonePlaybackSpeed(speed: Float) = setGesturePlaybackSpeed(speed)
+    private fun setGesturePlaybackSpeed(speed: Float) {
+        if(screen=="player") player?.setPlaybackSpeed(speed)
     }
     fun skipEpisodePhone(direction: Int): Boolean = skipEpisode(direction).also { if(!it) PhoneUi.toast(this,"没有更多集数") }
     fun showPhoneEpisodePicker() { if(detail!=null) showEpisodePanel(pickerAnchor) }
@@ -8136,12 +8198,32 @@ class MainActivity: Activity() {
         playEpisode(episodeIndex,currentPosition(),true)
     }
 
+    private fun showPhoneSleepPicker(anchor: View?) {
+        val choices=SleepCloseOption.entries
+        tvTools.choose("定时关闭 · ${SleepCloseOption.status(sleepTimer)}",choices.map { it.label },anchor,{ index ->
+            if(screen=="player") {
+                val choice=choices[index]
+                sleepExitPlayback=choice!=SleepCloseOption.OFF
+                choice.applyTo(sleepTimer)
+                if(finishingEpisodeForSleep) {
+                    if(skipUnplayableJob!=null) {
+                        cancelSkipUnplayable()
+                        if(playError) showManualRecoveryPanel(incompatible=true,decoding=false)
+                    }
+                    if(player?.playbackState==Player.STATE_ENDED && sleepTimer.episodeEnded()) stopForSleep()
+                    else dropQueuedNext(preserveCurrent=true)
+                }
+            }
+        })
+    }
+
     /** 手机播放页「更多」菜单：弹幕开启后在开关下方显示全局弹幕设置。 */
     fun showPhoneMoreMenu(anchor: View?) {
         val options=buildList<Pair<String,()->Unit>> {
             add("选集" to { showPhoneEpisodePicker() })
             add("清晰度  ·  ${effectiveQuality()}P" to { showPhoneQualityPicker() })
             add("画面  ·  ${effectiveFrame().label}" to { showFramePicker(pickerAnchor,true) })
+            add("定时关闭  ·  ${SleepCloseOption.status(sleepTimer)}" to { showPhoneSleepPicker(anchor) })
             add("弹幕  ·  ${if(library.danmaku) "开" else "关"}" to {
                 toggleDanmaku()
                 showPhoneMoreMenu(anchor)
@@ -8171,6 +8253,7 @@ class MainActivity: Activity() {
      */
     private fun applyPhoneSystemBars() {
         if(!TouchControls.isHandheld(this)) return
+        if(screen=="player" && playbackClearScreen) { hidePlaybackSystemBars(); return }
         if(screen=="player" && phonePlayer?.isFullscreen()==true) return
         val controller=WindowCompat.getInsetsController(window,window.decorView)
         if(phoneLayout()) {
@@ -8299,6 +8382,7 @@ class MainActivity: Activity() {
         val oldRecoveryControls=controls.takeIf { playError && it.visibility==View.VISIBLE }
         phonePlayer?.takeFullscreenState()
         phonePlayer?.release(); phonePlayer=null
+        clearWidePlaybackTouch()
         phonePlayerRenderedFullscreen=false
         tvPauseButton=null; tvPlaybackHeader=null; playerExit=null
         tvPlaybackStatus=null; sleepButton=null; tvPlaybackMenu=null
@@ -8385,6 +8469,11 @@ class MainActivity: Activity() {
         if(screen=="detail") phoneSettingsDetailScroll=portraitDetail.captureScrollY()
         // 播放中点进来时记下进度：退出设置页要回到播放画面，不能把播放丢掉
         if(screen=="player") {
+            if(sleepExitPlayback) {
+                if(sleepTimer.poll()) { stopForSleep(); return }
+                dropQueuedNext(preserveCurrent=true)
+                if(screen!="player") return
+            }
             phoneSettingsFromPlayer=true
             phoneSettingsPosition=currentPosition()
             phoneSettingsAutoplay=player?.playWhenReady==true
@@ -8393,6 +8482,11 @@ class MainActivity: Activity() {
             phoneSettingsFullscreen=phonePlayer?.takeFullscreenState()==true
             // 设置页是竖屏单列，全屏会话在这里先结束；退出设置页再按记下的值重建
             phoneFullscreenPlayback=false
+            setPlaybackClearScreen(false)
+            stopFastForward(refreshUi=false)
+            clearWidePlaybackTouch()
+            phonePlayer?.cancelPlaybackGesture(resetLock=true)
+            resetPlaybackBrightness()
             // 和设置页转横屏再转回来一样：先收掉播放浮层，否则「退出播放」回详情后
             // 焦点可能落在已被移除的控件上；播放本身不停，退出设置时按记录的进度重挂
             hidePlaybackOverlay()
@@ -8418,7 +8512,7 @@ class MainActivity: Activity() {
 
     /** 退出手机设置页：回到进来时的页面（播放页要重新挂回播放器，进度接着走）。 */
     fun closePhoneSettings() {
-        if(screen!="settings") return
+        if(screen!="settings" || checkSleepInPlaybackSettings()) return
         val fromPlayer=phoneSettingsFromPlayer
         val position=phoneSettingsPosition
         val autoplay=phoneSettingsAutoplay
@@ -8719,6 +8813,7 @@ class MainActivity: Activity() {
     fun renderPhoneTab() { if(phoneLayout() && screen=="catalog" && !phoneDetailCollection) renderPhone() }
 
     private fun goBack() {
+        if(screen=="player" && playbackClearScreen) { setPlaybackClearScreen(false); return }
         if(!library.isLoaded) { finish(); return }
         // 手机设置页：先退回进来时的页面（播放页会重新挂回播放器接着放）
         if(screen=="settings") { closePhoneSettings(); return }
@@ -8780,8 +8875,9 @@ class MainActivity: Activity() {
         if(screen=="player") {
             val key=event.keyCode
             if(key==KeyEvent.KEYCODE_BACK) {
-                if(event.action==KeyEvent.ACTION_UP) {
-                    if (pendingSeek!=null || touchSeekBar!=null) { cancelPendingSeek(); refreshAfterSeek() }
+                if(event.action==KeyEvent.ACTION_UP && !event.isCanceled) {
+                    if(playbackClearScreen) setPlaybackClearScreen(false)
+                    else if (pendingSeek!=null || touchSeekBar!=null) { cancelPendingSeek(); refreshAfterSeek() }
                     else goBack()
                 }
                 return true
@@ -8867,6 +8963,12 @@ class MainActivity: Activity() {
         // 系统栏同步不依赖数据加载，先于库就绪判断处理（内部自带手机/全屏守卫）
         applyPhoneSystemBars()
         if(!library.isLoaded) return
+        if(screen=="player" && previous?.orientation!=newConfig.orientation) {
+            stopFastForward(refreshUi=false)
+            cancelTouchGestures(resetLock=true)
+            cancelPendingSeek()
+        }
+        if(screen=="player" && !isPlaybackLandscape()) resetPlaybackBrightness()
         // 手机竖屏 ⇄ 横屏（TV 版界面）切换：manifest 不再锁死方向，两侧各按当前方向重建；
         // 播放页全屏会话期间横屏仍是手机横屏皮肤（见 phonePlayerLayout），不是电视界面。
         // 离开竖屏时 phoneTab 会残留 detail/player，横屏若跟着它走会画出空目录页，先复位；
@@ -9009,11 +9111,14 @@ class MainActivity: Activity() {
         main.removeCallbacks(hideHud)
         phoneImmersiveHome?.setActive(false)
         homePlayback?.setActive(false)
+        widePlaybackTouch?.cancelGesture(); phonePlayer?.cancelPlaybackGesture()
+        resetPlaybackBrightness()
         main.removeCallbacks(heartbeatRunnable)
         cancelPendingSeek()
         stopFastForward(refreshUi=false)
         foreground=false; main.removeCallbacks(tick); cancelRecovery(); cancelPrefetch(); mediaSession.deactivate()
-        sleepTimer.cancel(); favoriteMonitor.stop(); detailAutoplay=false; requestedAutoplay=false; pausedForLifecycle=true
+        if(!sleepExitPlayback) sleepTimer.cancel()
+        favoriteMonitor.stop(); detailAutoplay=false; requestedAutoplay=false; pausedForLifecycle=true
         player?.pause(); saveProgress(); library.flush()
         savePhoneSession()
         super.onPause()

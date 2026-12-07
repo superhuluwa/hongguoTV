@@ -123,7 +123,7 @@ class PhoneOfflineLibrary(
             setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = PortraitStyle.shape(activity, PortraitStyle.dangerSurface, radius = 10)
-            setOnClickListener { PhoneDialog.info(activity, "下载遇到问题", item.message).show() }
+            setOnClickListener { showFailures() }
         }
         private lateinit var item: OfflineDownloads.Item
         private var boundSeries = ""
@@ -151,6 +151,7 @@ class PhoneOfflineLibrary(
             addView(primaryLabel, lp(-2, -2))
             setOnClickListener {
                 when {
+                    !item.running && item.failed.isNotEmpty() -> showFailures()
                     item.downloaded.isNotEmpty() -> chooseEpisode(activity, item)
                     item.running -> downloads.pause(item.series.id)
                     item.pending.isNotEmpty() -> downloads.resume(item.series.id)
@@ -299,9 +300,13 @@ class PhoneOfflineLibrary(
                 loadImage()
             }
             title.text = value.series.title
-            metadata.text = "${value.downloaded.size} / ${value.selected.size} 集 · ${bytes(value.size)}"
             val pending = value.pending.isNotEmpty()
-            val failed = !value.running && pending && value.message.isNotBlank() && !value.message.startsWith("已暂停")
+            val failedIds = value.failed
+            val failed = !value.running && failedIds.isNotEmpty()
+            metadata.text = buildString {
+                append("${value.downloaded.size} / ${value.selected.size} 集 · ${bytes(value.size)}")
+                if (failedIds.isNotEmpty()) append(" · ${failedIds.size} 集失败")
+            }
             if (value.transfers.isEmpty()) expandedSeries.remove(value.series.id)
             val expanded = value.series.id in expandedSeries
             val state = when {
@@ -360,19 +365,24 @@ class PhoneOfflineLibrary(
                 bar.progress = if (transfer.totalBytes > 0) (transfer.bytes * 1000 / transfer.totalBytes).toInt().coerceIn(0, 1000) else 0
             }
             transferHost.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
-            problem.text = value.message
+            val failureText = failedIds.sortedBy { value.episodeIds.indexOf(it) }
+                .map { value.failures[it].orEmpty().ifBlank { "下载失败" } }
+                .joinToString("；").take(240)
+            problem.text = failureText.ifBlank { value.message }
             problem.visibility = if (failed) View.VISIBLE else View.GONE
             val retryLabel = if (failed) "重试" else "继续"
             val hasVideo = value.downloaded.isNotEmpty()
             // 措辞压到两字：缓存页里「缓存」二字是冗余的。
             // 已有缓存时主操作永远是「播放」，下载控制退到次操作，避免两个按钮同名。
             primaryLabel.text = when {
+                failed -> "重试"
                 hasVideo -> "播放"
                 value.running -> "暂停"
                 pending -> retryLabel
                 else -> "选集缓存"
             }
             primaryIcon.setImageResource(when {
+                failed -> R.drawable.ic_download
                 hasVideo -> R.drawable.ic_play_arrow
                 value.running -> R.drawable.ic_pause
                 else -> R.drawable.ic_download
@@ -397,6 +407,42 @@ class PhoneOfflineLibrary(
             secondary.visibility = if (!hasVideo && !value.running && !pending) View.GONE else View.VISIBLE
             remove.contentDescription = "删除《${value.series.title}》的离线缓存"
             cover.contentDescription = "${value.series.title}，选择离线分集播放"
+        }
+
+        private fun showFailures() {
+            val failedIds = item.failed
+            if (failedIds.isEmpty()) {
+                PhoneDialog.info(activity, "下载遇到问题", item.message.ifBlank { "没有可重试的分集" }).show()
+                return
+            }
+            lateinit var dialog: AlertDialog
+            val content = PortraitUi.column(activity)
+            content.addView(text("共 ${failedIds.size} 集失败。选择某一集单独重试，也可以一次重试全部失败分集。", 14f, PortraitStyle.muted), lp().apply {
+                bottomMargin = dp(12)
+            })
+            val rows = failedIds.sortedBy { item.episodeIds.indexOf(it) }.map { episodeId ->
+                val number = item.episodeIds.indexOf(episodeId) + 1
+                val reason = item.failures[episodeId].orEmpty().ifBlank { "下载失败" }
+                PhoneDialog.button(activity, "第 ${number.coerceAtLeast(1)} 集 · 重试") {
+                    dialog.dismiss()
+                    downloads.retryEpisode(item.series.id, episodeId)
+                }.apply {
+                    gravity = Gravity.START
+                    text = "第 ${number.coerceAtLeast(1)} 集 · 重试\n$reason"
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTextColor(PortraitStyle.navigationSelected)
+                }
+            }
+            rows.forEachIndexed { index, row ->
+                content.addView(row, lp().apply { if (index > 0) topMargin = dp(8) })
+            }
+            val footer = PortraitUi.column(activity)
+            footer.addView(PhoneDialog.button(activity, "全部重试", primary = true) {
+                dialog.dismiss()
+                downloads.retryFailed(item.series.id)
+            }, lp())
+            dialog = PhoneDialog.sheet(activity, "下载失败分集", item.series.title, content, footer)
+            dialog.show()
         }
     }
 
