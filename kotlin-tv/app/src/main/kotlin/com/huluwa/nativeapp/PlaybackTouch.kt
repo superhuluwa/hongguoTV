@@ -21,6 +21,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hongguotv.core.PlaybackSwipe
+import com.hongguotv.core.PlaybackTapRouter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -336,12 +337,9 @@ internal class PlaybackTouch(
     private var initialLevel = 0f
     private var initialSeek: PlaybackSeekWindow? = null
     private var interceptHeld = false
-    private var tapAt: Long? = null
+    private val tapRouter = PlaybackTapRouter()
     private val singleTap = Runnable {
-        if (tapAt != null) {
-            tapAt = null
-            if (canStart() && !surface.clear) onTap()
-        }
+        if (tapRouter.consumeSingle() && canStart() && !surface.clear) onTap()
     }
     private val hold = Runnable {
         if (!canStart() || !stroke.hold(SystemClock.uptimeMillis(), playing(), speed(),
@@ -472,20 +470,22 @@ internal class PlaybackTouch(
             cancelTap()
             if (surface.clear) onClearTap() else onTap()
         } else {
-            if (tapAt?.let { now - it < 320L } == true) {
-                cancelTap()
-                onDoubleTap.invoke()
-            } else {
-                // A slowly released second tap is not a double tap.
-                if (tapAt != null) onTap()
-                tapAt = now
-                surface.postDelayed(singleTap, 300L)
+            when (tapRouter.accept(now)) {
+                PlaybackTapRouter.Decision.PENDING_SINGLE -> surface.postDelayed(singleTap, 300L)
+                PlaybackTapRouter.Decision.DOUBLE -> {
+                    cancelTap()
+                    onDoubleTap.invoke()
+                }
+                PlaybackTapRouter.Decision.SINGLE_THEN_PENDING -> {
+                    onTap()
+                    surface.postDelayed(singleTap, 300L)
+                }
             }
         }
     }
 
     fun cancelTap() {
-        tapAt = null
+        tapRouter.cancel()
         surface.removeCallbacks(singleTap)
     }
 

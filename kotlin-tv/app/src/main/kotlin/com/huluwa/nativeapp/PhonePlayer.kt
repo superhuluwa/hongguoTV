@@ -242,6 +242,7 @@ class PhonePlayer(
                     playbackHost.togglePlayback()
                 },
                 onClearTap = playbackHost::togglePlayback,
+                onDoubleTap = playbackHost::togglePlayback,
                 canStart = { playbackHost.isCurrent(this) && activity.hasWindowFocus() &&
                     episodeSheetTopOnScreen == null && errorBlock?.visibility != View.VISIBLE },
                 pager = pager,

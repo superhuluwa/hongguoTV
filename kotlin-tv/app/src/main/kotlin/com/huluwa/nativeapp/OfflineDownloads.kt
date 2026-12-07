@@ -67,6 +67,7 @@ class OfflineDownloads private constructor(context: Context) {
     // 以下调度状态只在 control 线程修改；取消中的任务收尾前仍占用槽位和文件。
     private val runs = linkedMapOf<String, Run>()
     private val jobs = mutableMapOf<Key, Job>()
+    private val retryRequests = OfflineRetryQueue()
     private val removing = mutableSetOf<String>()
     private val waitingStarts = mutableMapOf<String, Pair<Detail, Set<String>>>()
     private val spaceLock = Any()
@@ -111,15 +112,19 @@ class OfflineDownloads private constructor(context: Context) {
     fun retryEpisode(seriesId: String, episodeId: String) = control.execute {
         if (!loaded) return@execute
         val item = records[seriesId] ?: return@execute
-        if (episodeId !in item.failed || runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }) return@execute
-        launch(seriesId, setOf(episodeId))
+        if (episodeId !in item.failed) return@execute
+        val active = runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }
+        if (active) retryRequests.request(seriesId, setOf(episodeId))
+        else launch(seriesId, setOf(episodeId))
     }
     fun retryFailed(seriesId: String) = control.execute {
         if (!loaded) return@execute
         val item = records[seriesId] ?: return@execute
         val failed = item.failed
-        if (failed.isEmpty() || runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }) return@execute
-        launch(seriesId, failed)
+        if (failed.isEmpty()) return@execute
+        val active = runs.containsKey(seriesId) || jobs.keys.any { it.seriesId == seriesId }
+        if (active) retryRequests.request(seriesId, failed, all = true)
+        else launch(seriesId, failed)
     }
     private fun startInternal(detail: Detail, selected: Set<String>) {
         val id = detail.series.id
@@ -151,6 +156,7 @@ class OfflineDownloads private constructor(context: Context) {
     }
     fun pause(id: String) = control.execute {
         waitingStarts.remove(id)
+        retryRequests.clear(id)
         stop(id, "已暂停，可继续下载")
         persist(); schedule(); publish()
     }
@@ -161,6 +167,7 @@ class OfflineDownloads private constructor(context: Context) {
     }
     fun remove(id: String) = control.execute {
         waitingStarts.remove(id)
+        retryRequests.clear(id)
         val old = records.remove(id) ?: return@execute
         runs.remove(id)
         jobs.values.filter { it.key.seriesId == id }.forEach { it.cancel() }
@@ -182,20 +189,41 @@ class OfflineDownloads private constructor(context: Context) {
     }
 
     private fun launch(id: String, targets: Set<String>? = null) {
-        val item = records[id] ?: return
+        if (!prepareLaunch(id, targets)) {
+            publish()
+            return
+        }
+        schedule(); publish()
+    }
+
+    private fun prepareLaunch(id: String, targets: Set<String>? = null): Boolean {
+        val item = records[id] ?: return false
         val pending = item.pending
         val requested = if (targets == null) pending else targets.filter { it in pending }.toSet()
-        if (requested.isEmpty()) { publish(); return }
+        if (requested.isEmpty()) return false
         val run = runs.getOrPut(id) { Run() }
         run.targets = if (targets == null) null else requested
         if (targets == null) run.attempted.removeAll(run.failures.keys) else run.attempted.clear()
         run.failures.clear()
         val remainingFailures = if (targets == null) item.failures else item.failures - requested
         records[id] = item.copy(running = true, failures = remainingFailures, message = "")
-        schedule(); publish()
+        return true
+    }
+    private fun drainRetryRequests() {
+        retryRequests.seriesIds().forEach { id ->
+            val item = records[id]
+            if (item == null) {
+                retryRequests.clear(id)
+                return@forEach
+            }
+            val active = runs.containsKey(id) || jobs.keys.any { it.seriesId == id }
+            val targets = retryRequests.takeIfIdle(id, active, item.failed) ?: return@forEach
+            if (targets.isNotEmpty()) prepareLaunch(id, targets)
+        }
     }
 
     /** 全库共用并发上限，按剧轮转分配槽位，同一分集在旧任务退出前不会再次启动。 */
+
     private fun schedule() {
         var finished = false
         runs.entries.toList().forEach { (id, run) ->
@@ -212,6 +240,7 @@ class OfflineDownloads private constructor(context: Context) {
                 finished = true
             }
         }
+        drainRetryRequests()
         if (finished) persist()
         while (jobs.size < parallelism) {
             val next = runs.entries.firstNotNullOfOrNull { (id, run) ->
