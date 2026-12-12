@@ -39,8 +39,15 @@ object AppUpdateInstaller {
         worker.execute {
             try {
                 check(AppUpdateChannel.accepts(update)) { "更新包类型或最低系统与当前设备不匹配，已阻止下载" }
-                val directory=File(activity.getExternalFilesDir(null) ?: activity.filesDir,"updates")
-                    .apply { mkdirs() }
+                // 小米等旧电视的外部应用目录可能不可写，更新包统一保存到无需存储权限的内部目录。
+                // 系统安装器通过 FileProvider 和临时读取授权访问 APK，无需放宽目录权限。
+                val directory=File(activity.filesDir,"updates")
+                check(directory.isDirectory || directory.mkdirs()) {
+                    "无法创建更新下载目录，请检查设备存储空间后重试"
+                }
+                check(directory.canWrite()) {
+                    "更新下载目录不可写，请检查应用存储状态后重试"
+                }
                 val target=File(directory,"hongguotv-${update.latestVersionCode}-${update.variant}.apk")
                 val temp=File(directory,"${target.name}.part")
                 // 同版本已完整下载并校验过：授权回来重试、取消安装后重试都直接复用，不重下。
