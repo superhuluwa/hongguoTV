@@ -4662,14 +4662,18 @@ class MainActivity: Activity() {
     /** 只创建播放界面，播放会话和媒体源由调用方管理。 */
     private fun mountPlaybackLayout(data: Detail, existingDanmaku: DanmakuView?=null): PlayerView {
         root.setBackgroundColor(Color.BLACK)
-        // 横竖屏共用竖屏已采用的 TextureView，视频输出不再随页面方向切换类型。
-        val view=(layoutInflater.inflate(R.layout.playback_player_view,root,false) as PlayerView).apply {
+        // 电视与首页共用 SurfaceView，避免旧款小米的 TextureView 合成路径耗尽硬解码内存。
+        // 手机横竖屏继续共用 TextureView，方向切换时保持同一种视频输出。
+        val view=(if(touchPlayback)
+            layoutInflater.inflate(R.layout.playback_player_view,root,false) as PlayerView
+        else PlayerView(this)).apply {
             useController=false; resizeMode=frameResizeMode(); isFocusable=false
             setKeepContentOnPlayerReset(true); setShutterBackgroundColor(Color.BLACK)
             // 加载圈由页面按首帧与缓冲回调统一控制，沿用竖屏的加载流程。
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
         }
         playerView=view
+        RuntimeLog.add("播放输出：${view.videoSurfaceView?.javaClass?.simpleName ?: "无"}")
         val danmakuLayer=existingDanmaku ?: DanmakuView(this).apply {
             setBlockedFilter { text -> extras.blocks(text) }
             applyPrefs(library.danmakuOpacity,library.danmakuFont,library.danmakuSpeed,library.danmakuRows)
