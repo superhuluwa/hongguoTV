@@ -314,6 +314,8 @@ class MainActivity: Activity() {
     private var playerView: PlayerView?=null
     private var danmakuView: DanmakuView?=null
     private var danmakuLoader: DanmakuLoader?=null
+    private var danmakuEpisodeId=""
+    private var danmakuWaitState=""
     private lateinit var favoriteMonitor: FavoriteMonitor
     val phoneFavoriteMonitor get() = favoriteMonitor
     private val phoneFavoriteTarget get() = if(phoneTab=="mine" && mineContentTab=="reservations")
@@ -645,6 +647,8 @@ class MainActivity: Activity() {
                 // 三段缓存条带也要跟着每秒刷新：切集后它对应的「下 1/2/3 集」变了，
                 // 下载进度也在持续变化。只在条带已挂载时做，其他页面零开销。
                 if(cacheStripSegments!=null) refreshCacheStrip()
+                // 连播时媒体时长可能晚于 READY 到达，持续补齐尚未成功建立的弹幕绑定。
+                startDanmaku()
                 danmakuLoader?.let { loader -> if(player?.isPlaying==true && danmakuJob?.isDone!=false) { val position=currentPosition(); danmakuJob=danmakuIo.submit { runCatching { loader.loadUpTo(position) } } } }
                 checkTvVideoFirstFrame()
                 maybePrefetch()
@@ -4638,6 +4642,7 @@ class MainActivity: Activity() {
                         Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
                         Player.EVENT_TIMELINE_CHANGED,
                     )) {
+                        startDanmaku()
                         refreshPhonePlayerNow()
                         if (hud.visibility==View.VISIBLE) updatePlaybackText()
                         refreshTvPauseButton()
@@ -4655,9 +4660,9 @@ class MainActivity: Activity() {
                 override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo,newPosition: Player.PositionInfo,reason: Int) {
                     if(!active()) return
                     syncMediaSession()
-                    // 自动切集的进度回调先于媒体交接，必须先保留屏上弹幕，不能按普通跳转清空。
+                    // 只停止仍属于旧集的供给，回调延后到达时不能误停已经绑定的新集。
                     if(reason==Player.DISCONTINUITY_REASON_AUTO_TRANSITION && oldPosition.mediaItem?.mediaId!=newPosition.mediaItem?.mediaId) {
-                        stopDanmaku(preserveActive=true)
+                        if(danmakuEpisodeId==oldPosition.mediaItem?.mediaId) stopDanmaku(preserveActive=true)
                     } else danmakuView?.seekTo(newPosition.positionMs)
                 }
                 override fun onPlayerError(error: PlaybackException) { if(active()) playerFailure(error) }
@@ -6544,38 +6549,69 @@ class MainActivity: Activity() {
     }
     /** 切集时该集上次看到的坐标；没有记录（没看过或已看完）返回 0，即从头播。 */
     private fun savedPosition(index: Int): Long = episodeKey(index)?.let { episodePositions[it] } ?: 0L
-    /** 为在线或本地播放启动官方弹幕，重复启动时取消旧集加载。 */
+    /** 同一集复用弹幕绑定；媒体信息晚到或连播交接后允许安全补启动。 */
     private fun startDanmaku() {
         val layer=danmakuView ?: return
         val data=detail ?: return
-        val p=player
-        if(!library.danmaku || p==null || !playbackReady || playError || p.duration<=0) return
+        val p=player ?: return
+        if(screen!="player" || !library.danmaku || !playbackReady || playError) return
+        val index=episodeIndex
+        val episodeId=data.episodes.getOrNull(index) ?: return
+        if(p.currentMediaItem?.mediaId!=episodeId) return
+        val duration=p.duration
+        if(duration<=0) {
+            if(danmakuWaitState!=episodeId) {
+                danmakuWaitState=episodeId
+                RuntimeLog.add("弹幕等待时长：第 ${index+1} 集，durationMs=$duration")
+            }
+            return
+        }
+        danmakuWaitState=""
+        val current=danmakuLoader
+        if(current!=null && danmakuEpisodeId==episodeId && layer.loader===current) {
+            current.durationMs=duration
+            if(!phonePlayerLayout() && layer.visibility!=View.VISIBLE) {
+                layer.visibility=View.VISIBLE
+                RuntimeLog.add("弹幕恢复显示：第 ${index+1} 集")
+            }
+            return
+        }
         danmakuLoader?.cancel()
         danmakuJob?.cancel(false)
         danmakuLoader=null
         val source=danmakuRepo ?: DanmakuRepository(repository.http,signer=repository.activeSigner).also { danmakuRepo=it }
-        val loader=DanmakuLoader(source,data.series.id,data.episodes[episodeIndex],p.duration,onFailure={ problem ->
+        val loader=DanmakuLoader(source,data.series.id,episodeId,duration,onFailure={ problem ->
             val reason=problem.message?.takeIf { it.startsWith("弹幕") } ?: problem.javaClass.simpleName
-            RuntimeLog.add("弹幕加载失败，将自动重试：$reason")
+            RuntimeLog.add("弹幕加载失败：第 ${index+1} 集，将自动重试：$reason")
+        },onWindow={ start,window ->
+            val first=window.comments.firstOrNull()?.offsetMs
+            val last=window.comments.lastOrNull()?.offsetMs
+            RuntimeLog.add("弹幕窗口：第 ${index+1} 集，startMs=$start nextMs=${window.nextStartMs} count=${window.comments.size} firstMs=$first lastMs=$last")
         })
+        danmakuEpisodeId=episodeId
         danmakuLoader=loader
         layer.setBlockedFilter { text -> extras.blocks(text) }
         layer.bind(loader,{ currentPosition() })
-        // bind 会把弹幕层置为 VISIBLE；横屏全屏只有沉浸观看才该看到它，这里按控件显隐再压一次
+        // 手机控件显隐继续由布局控制，电视弹幕保持可见。
         if(phonePlayerLayout()) phonePlayer?.refreshDanmakuVisibility()
         val startPosition=currentPosition()
+        RuntimeLog.add("弹幕绑定：第 ${index+1} 集，positionMs=$startPosition durationMs=$duration")
         danmakuJob=danmakuIo.submit { runCatching { loader.loadUpTo(startPosition) } }
     }
     /** 所有播放入口共用弹幕总开关，切换剧集后继续沿用。 */
     private fun toggleDanmaku() {
         val on=!library.danmaku
         library.danmaku=on
+        RuntimeLog.add("弹幕开关：${if(on) "开启" else "关闭"}")
         if(on) startDanmaku() else stopDanmaku()
         updatePlaybackText()
         refreshPhonePlayerNow()
         Toast.makeText(this,"已为全部剧集${if(on) "开启" else "关闭"}弹幕",Toast.LENGTH_SHORT).show()
     }
     private fun stopDanmaku(preserveActive: Boolean=false) {
+        if(danmakuLoader!=null) RuntimeLog.add("弹幕解绑：episodeId=$danmakuEpisodeId preserveActive=$preserveActive")
+        danmakuEpisodeId=""
+        danmakuWaitState=""
         danmakuLoader?.cancel()
         danmakuJob?.cancel(false); danmakuJob=null
         danmakuLoader=null

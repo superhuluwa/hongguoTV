@@ -13,6 +13,7 @@ class DanmakuLoader(
     private val leadMs: Long = 60_000L,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onFailure: (Throwable) -> Unit = {},
+    private val onWindow: (Long, DanmakuRepository.Window) -> Unit = { _, _ -> },
 ) {
     private val comments = ArrayList<Danmaku>()
     private val seen = HashSet<String>()
@@ -66,6 +67,7 @@ class DanmakuLoader(
                     if (window.comments.isNotEmpty()) comments.sortBy { it.offsetMs }
                     loadedWindows[start] = if (window.nextStartMs > start) window.nextStartMs else start + DanmakuRepository.WINDOW_MS
                 }
+                onWindow(start, window)
             }
         } finally {
             loading.set(false)

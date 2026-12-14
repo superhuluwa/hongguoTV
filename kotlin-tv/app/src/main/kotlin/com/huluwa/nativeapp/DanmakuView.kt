@@ -37,6 +37,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     private var positionProvider: () -> Long = { 0L }
     private var needMore: (Long) -> Unit = {}
     private var lastPumpAt = 0L
+    private var lastStatusAt = 0L
     private var lastEmit = -1L
     private var emitFromMs = 0L
     private var lastBuffered = -1
@@ -111,6 +112,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         lastEmit = position().coerceAtLeast(0)
         emitFromMs = lastEmit
         lastPumpAt = 0L
+        lastStatusAt = 0L
         running = true
         dirty = true
         visibility = VISIBLE
@@ -212,6 +214,10 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
             dirty = true
         }
         val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastStatusAt >= 5_000L) {
+            lastStatusAt = now
+            RuntimeLog.add("弹幕显示：positionMs=$position buffered=${loader.buffered} active=${active.size} pending=${pending.size} visibility=$visibility size=${width}x$height")
+        }
         if (position > 0 && now - lastPumpAt > 1_000) {
             lastPumpAt = now
             needMore(position)
