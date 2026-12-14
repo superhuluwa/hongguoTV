@@ -10,6 +10,7 @@ import com.hongguotv.core.Danmaku
 import com.hongguotv.core.DanmakuEmoji
 import com.hongguotv.core.DanmakuLoader
 import com.hongguotv.core.DanmakuPrefs
+import com.hongguotv.core.DanmakuRepository
 import java.util.ArrayDeque
 
 /**
@@ -26,7 +27,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         val carriedOver: Boolean = false,
     )
 
-    private data class Pending(val comment: Danmaku, val text: String, val width: Float)
+    private data class Pending(val comment: Danmaku, val text: String, val width: Float, val expiresAtMs: Long)
 
     private val active = ArrayList<Active>()
     private val pending = ArrayDeque<Pending>()
@@ -233,12 +234,17 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         val text = DanmakuEmoji.display(comment.text).trim()
         if (text.isEmpty() || active.any { it.text == text } || pending.any { it.text == text }) return
         if (pending.size >= MAX_PENDING) return
-        pending.addLast(Pending(comment, text, paint.measureText(text)))
+        // 接口按三十秒窗口返回，精选弹幕可能集中在窗口前半段。
+        // 队列至少保留到本窗口结束，避免十秒就丢弃积压弹幕，导致下一波到来前断档。
+        val windowEnd = (comment.offsetMs / DanmakuRepository.WINDOW_MS + 1) * DanmakuRepository.WINDOW_MS
+        val expiresAt = maxOf(comment.offsetMs + MIN_QUEUE_RETENTION_MS, windowEnd)
+        pending.addLast(Pending(comment, text, paint.measureText(text), expiresAt))
     }
 
     /** 拥挤时暂存弹幕，使用实际入场时刻滚动，避免晚入场的文字突然出现在屏幕中间。 */
     private fun launchPending(position: Long) {
-        pending.removeAll { position - it.comment.offsetMs > MAX_QUEUE_DELAY_MS }
+        val duration = loader?.durationMs?.takeIf { it > 0 } ?: Long.MAX_VALUE
+        pending.removeAll { position > minOf(it.expiresAtMs, duration) }
         if (pending.isEmpty() || pxPerMs <= 0f || animationPositionMs < nextLaunchMs) return
         val widthF = width.toFloat()
         for (offset in 0 until tracks) {
@@ -267,7 +273,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
 
     companion object {
         private const val MAX_PENDING = 180
-        private const val MAX_QUEUE_DELAY_MS = 10_000L
+        private const val MIN_QUEUE_RETENTION_MS = 10_000L
         private const val MIN_LAUNCH_GAP_MS = 250L
         private const val LATE_ARRIVAL_MS = 5_000L
         private const val SEEK_TOLERANCE_MS = 250L

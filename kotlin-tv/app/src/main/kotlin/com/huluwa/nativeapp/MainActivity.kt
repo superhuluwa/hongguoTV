@@ -6586,7 +6586,8 @@ class MainActivity: Activity() {
         },onWindow={ start,window ->
             val first=window.comments.firstOrNull()?.offsetMs
             val last=window.comments.lastOrNull()?.offsetMs
-            RuntimeLog.add("弹幕窗口：第 ${index+1} 集，startMs=$start nextMs=${window.nextStartMs} count=${window.comments.size} firstMs=$first lastMs=$last")
+            val buckets=window.comments.groupingBy { it.offsetMs/5_000L*5_000L }.eachCount().entries.joinToString(",") { "${it.key}:${it.value}" }
+            RuntimeLog.add("弹幕窗口：第 ${index+1} 集，startMs=$start nextMs=${window.nextStartMs} count=${window.comments.size} firstMs=$first lastMs=$last buckets=$buckets")
         })
         danmakuEpisodeId=episodeId
         danmakuLoader=loader
