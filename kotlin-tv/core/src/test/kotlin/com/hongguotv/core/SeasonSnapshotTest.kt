@@ -10,6 +10,25 @@ class SeasonSnapshotTest {
     private val third = Series("300", "测试剧第三季")
     private val preview = third.copy(id = "301", release = ReleaseSchedule(), contentType = 1007)
 
+    private fun roadSeasons() = listOf(1, 2, 3, 4, 4, 5).mapIndexed { index, official ->
+        Series((index + 1).toString(), if (index == 0) "公路求生" else "公路求生第${index + 1}季", seasonIndex = official)
+    }
+
+    @Test fun `剧名季号纠正接口重复编号并让第六季首次就正确显示`() {
+        val seasons = SeasonSnapshot.ordered(roadSeasons().reversed())
+        assertEquals((1..6).map { it.toString() }, seasons.map { it.id })
+        assertEquals((1..6).map { "第${it}季" }, seasonLabels(seasons).values.toList())
+        assertEquals("5", Detail(seasons[3], emptyList(), sameName = seasons).nextSeason?.id)
+    }
+
+    @Test fun `切季返回不同季序和部分列表时已知编号保持不变`() {
+        val known = roadSeasons()
+        val refreshed = SeasonSnapshot.merge(known, listOf(known[4].copy(seasonIndex = 5), known[5].copy(seasonIndex = 6)))
+        val partial = SeasonSnapshot.merge(refreshed, known.take(5))
+        assertEquals(seasonLabels(known), seasonLabels(refreshed))
+        assertEquals(seasonLabels(known), seasonLabels(partial))
+    }
+
     @Test fun `部分分季和空列表保留已知第三季`() {
         val known = listOf(first, second, third)
         val refreshed = second.copy(cover = "https://example.com/season2.jpg")

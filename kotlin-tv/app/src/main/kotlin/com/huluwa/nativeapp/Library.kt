@@ -569,7 +569,8 @@ class Library(context: Context) {
         val sourceId = series.id
         if (!SeasonSnapshot.validId(sourceId)) return items
         val now = System.currentTimeMillis()
-        val incoming = items.filter { it.id != replacedId } + series
+        // 当前详情仅补缺，避免旧季号覆盖刚返回的系列卡片及其展示季号。
+        val incoming = listOf(series) + items.filter { it.id != replacedId }
         val ids = incoming.map { it.id }.toSet() + listOfNotNull(sourceId, replacedId)
         val active = seasonCaches.values.filter { now - it.savedAt in 0..SeasonSnapshot.MAX_AGE }
         val overlapping = active.filter { it.sourceId in ids || it.items.any { item -> item.id in ids } }

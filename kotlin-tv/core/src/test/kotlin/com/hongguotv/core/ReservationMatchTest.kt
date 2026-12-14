@@ -24,6 +24,13 @@ class ReservationMatchTest {
         assertTrue(ReservationMatch.matches(source, published().copy(title = name, seasonIndex = 3)))
     }
 
+    @Test fun `接口季序重复时仍按明确季名区分预约和正式作品`() {
+        val source = trailer.copy(seasonIndex = 3)
+        val fourth = published().copy(title = trailer.title.removeSuffix("三季") + "四季", seasonIndex = 3)
+        assertFalse(ReservationMatch.matches(source, fourth))
+        assertTrue(ReservationMatch.matches(source, published().copy(seasonIndex = 2)))
+    }
+
     @Test fun `三季与第三季的不同版本不能只凭剧名合并`() {
         val other = published().copy(title = "全球死考：刚下刑场你让我去考试第三季", cover = "https://example.com/other.jpg")
         assertFalse(ReservationMatch.matches(trailer, other))

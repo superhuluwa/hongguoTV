@@ -1285,8 +1285,12 @@ open class ContentRepository(
             .orEmpty()
         val tags = (infoTags.ifEmpty { fallbackTags }).distinct().take(3).joinToString(" · ")
         val release = ReleaseSchedule.fromSeries(o)
+        // 系列卡片的展示季号可能比 season_index 更新，独立季名也要保留该编号。
+        val displaySeason = seasonNumber(o.optJSONObject("tag_info")?.str("text").orEmpty())
+        val seasonIndex = displaySeason.takeIf { it != Int.MAX_VALUE }
+            ?: o.optInt("season_index").coerceAtLeast(0)
         return Series(id, seriesTitle(title), cleanUrl(cover), intro, release?.label ?: badge, tags, release,
-            o.optInt("content_type"), o.optInt("season_index").coerceAtLeast(0))
+            o.optInt("content_type"), seasonIndex)
     }
 
     /** 网页详情提供十分制评分；只接收与当前剧集匹配的有效分数。 */

@@ -68,12 +68,13 @@ class OfficialReservationTest {
         assertNull(result.series.release)
     }
 
-    @Test fun `官方季序优先于标题并随本机快照保存`() {
+    @Test fun `明确季名纠正接口季序且无季名时沿用官方季序`() {
         val third = Series("123", "系列预告", release = ReleaseSchedule(), contentType = 1007, seasonIndex = 3)
         val second = Series("456", "测试剧第九季", contentType = 1004, seasonIndex = 2)
         val restored = Series.fromJson(third.toJson())
         assertEquals(1007, restored.contentType)
         assertEquals(3, seriesSeasonNumber(restored))
-        assertEquals(listOf("456", "123"), SeasonSnapshot.ordered(listOf(restored, second)).map { it.id })
+        assertEquals(9, seriesSeasonNumber(second))
+        assertEquals(listOf("123", "456"), SeasonSnapshot.ordered(listOf(restored, second)).map { it.id })
     }
 }

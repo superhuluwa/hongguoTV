@@ -3775,7 +3775,8 @@ class MainActivity: Activity() {
     private fun withCachedSeasons(data: Detail): Detail {
         val cached=library.cachedSeasons(data.series.id)
         if(cached==null && data.sameName.isEmpty()) return withCachedRating(data)
-        val rows=SeasonSnapshot.merge(data.sameName,cached?.items.orEmpty()+data.series,library.favorites())
+        // 系列快照中的季号已由列表刷新，主详情只提供尚未缓存的条目。
+        val rows=SeasonSnapshot.merge(data.sameName+data.series,cached?.items.orEmpty(),library.favorites())
         return withCachedRating(withSeasonRows(data,rows))
     }
 

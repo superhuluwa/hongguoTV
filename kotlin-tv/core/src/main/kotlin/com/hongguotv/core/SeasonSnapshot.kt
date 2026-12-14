@@ -84,5 +84,6 @@ object SeasonSnapshot {
     }.getOrNull()
 }
 
-/** 官方季序优先，旧缓存缺少 season_index 时才从剧名补齐。 */
-fun seriesSeasonNumber(series: Series): Int = series.seasonIndex.takeIf { it > 0 } ?: seasonNumber(series.title)
+/** 明确季名优先，缺少季名时才使用接口季序，避免错误字段造成重复季号和切季跳号。 */
+fun seriesSeasonNumber(series: Series): Int = seasonNumber(series.title).takeIf { it != Int.MAX_VALUE }
+    ?: series.seasonIndex.takeIf { it > 0 } ?: Int.MAX_VALUE

@@ -31,7 +31,7 @@ fun seasonLabels(items: Collection<Series>): Map<String, String> {
             ?: commonBase.takeIf { it.isNotEmpty() }
         val name = base?.let { trimSeasonLabel(title.removePrefix(it)) }.orEmpty()
         val label = when {
-            // 官方季序优先；未标季号的首季也只显示季号，避免把剧名副标题误当季名。
+            // 季号统一由剧名或接口补齐；未标季号的首季只显示季号，避免把副标题误当季名。
             number != Int.MAX_VALUE || series.id == firstSeasonId -> numberedLabel
             base != null && title.startsWith(base) -> name.ifEmpty { numberedLabel }
             // 没有剧名前缀的条目已是独立季名；带分隔符时只保留最后的季名。

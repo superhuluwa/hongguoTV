@@ -891,6 +891,21 @@ class ContentRepositoryTest {
         assertEquals(listOf("222","333"),repo.detail("123").sameName.map { it.id })
     }
 
+    @Test fun `独立季名采用系列卡片的展示季号而非过时索引`() {
+        val repo=repository { request ->
+            when {
+                request.url.encodedPath==detailPath -> detailVideo("123","公路求生",listOf("900")).toString()
+                isPlanFrom(request,"single_col_same_ip_series") -> planPayload(547,listOf(
+                    relatedItem("666","公路求生：终章").put("season_index",5)
+                        .put("tag_info",JSONObject().put("text","第6季")))).toString()
+                else -> emptyPlan()
+            }
+        }
+        val sixth=repo.detail("123").sameName.single()
+        assertEquals(6,seriesSeasonNumber(sixth))
+        assertEquals("第6季",seasonLabels(listOf(sixth)).getValue(sixth.id))
+    }
+
     @Test fun detailUsesPlanSeasonsAndCachesEachSeriesIndependently() {
         val repo=repository { request ->
             when {

@@ -28,8 +28,8 @@ internal object ReservationMatch {
         if (source.title.isBlank() || candidate.title.isBlank()) return false
         val a = key(source.title)
         val b = key(candidate.title)
-        val sourceSeason = source.seasonIndex.takeIf { it > 0 } ?: a.number
-        val candidateSeason = candidate.seasonIndex.takeIf { it > 0 } ?: b.number
+        val sourceSeason = a.number ?: source.seasonIndex.takeIf { it > 0 }
+        val candidateSeason = b.number ?: candidate.seasonIndex.takeIf { it > 0 }
         if (a.name != b.name || sourceSeason != candidateSeason) return false
         if (a.number != null && b.number != null && a.kind != b.kind) return false
         // 平台可能同时存在「三季」与「第三季」两个版本，跨这种命名必须有同海报佐证。
