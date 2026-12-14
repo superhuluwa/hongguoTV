@@ -239,7 +239,7 @@ internal class TvHomePlayback(
     fun clearSelection() {
         if (closed) return
         checkpoint(sync = true); cancelLoad(); cancelPrefetchTask(); dropNextEpisode()
-        clearStream()
+        clearStream(resetAspectRatio = true)
         surface.setKeepContentOnPlayerReset(false)
         series = null; trialEpisodeId = null; trialEpisodeCount = 0; detail = null; episodeId = ""; pendingEpisode = null
         firstFrame = false; failed = false; ended = false; currentState = null
@@ -801,7 +801,8 @@ internal class TvHomePlayback(
         backgroundLoadingAllowed = false
         renderSeriesId = series?.id.orEmpty(); renderFrame = false
         frameFrom = if (preloaded != null) "pool" else "load"
-        onPreviewAspectRatio(null)
+        // 电视换剧沿用当前卡片尺寸，等新流的有效尺寸到达后再调整，避免先撑宽再收窄。
+        if (preRenderEnabled) onPreviewAspectRatio(null)
         val p = player ?: createPlayer().also { player = it; surface.player = it }
         surface.setKeepContentOnPlayerReset(true)
         p.setPlaybackSpeed(speed())
@@ -1059,7 +1060,8 @@ internal class TvHomePlayback(
         task?.cancel(true); task = null
         (worker as? java.util.concurrent.ThreadPoolExecutor)?.purge()
     }
-    private fun clearStream(keepPlayer: Boolean = false) {
+    /** 电视换剧、换集时保留比例，清空页面或释放播放会话时才复位。 */
+    private fun clearStream(keepPlayer: Boolean = false, resetAspectRatio: Boolean = preRenderEnabled) {
         val previous = video
         video = null
         foregroundMediaId = ""; backgroundLoadingAllowed = false
@@ -1074,7 +1076,7 @@ internal class TvHomePlayback(
             previous?.close()
             retiringVideos.forEach { it.close() }; retiringVideos.clear()
         }
-        if (!keepPlayer) onPreviewAspectRatio(null)
+        if (!keepPlayer && resetAspectRatio) onPreviewAspectRatio(null)
         activeItem?.let { preloadManager?.remove(it) }
         activeItem = null
         mountedSource = null
@@ -1087,7 +1089,7 @@ internal class TvHomePlayback(
         cancelLoad(); cancelPrefetchTask(); dropNextEpisode()
         main.removeCallbacks(checkpointTick); main.removeCallbacks(prefetchTick)
         releaseStandby()
-        clearStream()
+        clearStream(resetAspectRatio = true)
         pool.values.forEach(::releasePrepared); pool.clear(); previewProgress.clear()
         surface.setKeepContentOnPlayerReset(false); surface.player = null
         preloadManager?.release(); preloadManager = null; sharedPlayerBuilder = null
