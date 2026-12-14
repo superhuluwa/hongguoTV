@@ -36,6 +36,9 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     private var needMore: (Long) -> Unit = {}
     private var lastPumpAt = 0L
     private var lastEmit = -1L
+    private var emitFromMs = 0L
+    // 滑动读取最近几秒，已经处理的弹幕不重复发射，允许网络晚到的数据补显。
+    private val emitted = HashSet<String>()
     // 连续动画坐标独立于逐集播放坐标，下一集从零开始时屏上弹幕不会倒退。
     private var animationPositionMs = 0L
     private var episodeTransitionPending = false
@@ -100,6 +103,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         positionProvider = position
         this.needMore = needMore
         lastEmit = position().coerceAtLeast(0)
+        emitFromMs = lastEmit
         lastPumpAt = 0L
         running = true
         dirty = true
@@ -130,6 +134,8 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
             visibility = GONE
         }
         lastEmit = -1L
+        emitFromMs = 0L
+        emitted.clear()
     }
 
     /** Playback jumped; only this episode's comments belong to the old position. */
@@ -137,6 +143,8 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         // 下一集跳片头或定位进度时，上集已经显示的弹幕仍应完整播完。
         active.removeAll { !it.carriedOver }
         lastEmit = positionMs.coerceAtLeast(0)
+        emitFromMs = lastEmit
+        emitted.clear()
         dirty = true
         invalidate()
     }
@@ -146,6 +154,8 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         relayout()
         active.clear()
         lastEmit = -1L
+        emitFromMs = positionProvider().coerceAtLeast(0)
+        emitted.clear()
     }
 
     private val frame = object : Runnable {
@@ -170,7 +180,11 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         // Release expired comments before checking duplicate text and available tracks.
         if (active.removeAll { x(it) + it.width < 0 }) dirty = true
         if (position > lastEmit) {
-            for (comment in loader.between(lastEmit, position)) emit(comment, position)
+            val from = maxOf(emitFromMs, position - LATE_ARRIVAL_MS)
+            for (comment in loader.between(from, position)) {
+                val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
+                if (emitted.add(key)) emit(comment, position)
+            }
             lastEmit = position
             dirty = true
         }
@@ -217,6 +231,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     }
 
     companion object {
+        private const val LATE_ARRIVAL_MS = 5_000L
         private const val SEEK_TOLERANCE_MS = 250L
         private const val SEEK_FORWARD_MS = 1_000L
     }

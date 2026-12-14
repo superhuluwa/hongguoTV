@@ -44,7 +44,7 @@ class DanmakuRepositoryTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(respond(start, payload.optString("cursor")).toResponseBody()).build()
         }.build()
-        return DanmakuRepository(http, { now }, { sleeps += it }, { 0.0 }, FakeSigner())
+        return DanmakuRepository(http, { now }, { sleeps += it; now += it }, { 0.0 }, FakeSigner())
     }
 
     @Test fun windowParsesAnchoredCommentsAndNextStart() {
@@ -57,16 +57,26 @@ class DanmakuRepositoryTest {
         assertEquals(listOf(Danmaku("a", 1200, "前排", 7), Danmaku("b", 45_000, "后续", 7)), window.comments)
     }
 
-    @Test fun emptyGatewayReplyDegradesToEmptyWindowInsteadOfCrashing() {
+    @Test fun emptyGatewayReplyRemainsRetryable() {
         val repo = repository { _, _ -> "" }
+        assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 60_000) }
+    }
+
+    @Test fun nonJsonRiskControlPageRemainsRetryable() {
+        val repo = repository { _, _ -> "<html>blocked</html>" }
+        assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 0) }
+    }
+
+    @Test fun validEmptyListStillCompletesWindow() {
+        val repo = repository { start, _ -> windowJson(start, 90_000, emptyList()) }
         val window = repo.window("123", "999", 120_000, 60_000)
         assertTrue(window.comments.isEmpty())
         assertEquals(90_000, window.nextStartMs)
     }
 
-    @Test fun nonJsonRiskControlPageDegradesToEmptyWindow() {
-        val repo = repository { _, _ -> "<html>blocked</html>" }
-        assertTrue(repo.window("123", "999", 120_000, 0).comments.isEmpty())
+    @Test fun incompleteResponseRemainsRetryable() {
+        val repo = repository { _, _ -> "{}" }
+        assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 0) }
     }
 
     @Test fun serverCooldownIsHonoredBeforeRetrying() {
@@ -78,14 +88,15 @@ class DanmakuRepositoryTest {
         }
         val window = repo.window("123", "999", 120_000, 0)
         assertEquals(2, calls)
-        assertEquals(listOf(3_000L), sleeps.filter { it >= 1_000 })
+        assertEquals(3_000L, sleeps.sum())
         assertEquals(1, window.comments.size)
     }
 
     @Test fun persistentCooldownEventuallyFails() {
         val repo = repository { _, _ -> JSONObject().put("code", 8).put("message", """{"min_ban_time":2}""").toString() }
-        assertThrows(IOException::class.java) { repo.window("123", "999", 120_000, 0) }
-        assertEquals(listOf(2_000L, 2_000L), sleeps.filter { it >= 1_000 })
+        val failed = assertThrows(DanmakuRepository.RetryAfter::class.java) { repo.window("123", "999", 120_000, 0) }
+        assertEquals(2_000L, failed.delayMs)
+        assertEquals(4_000L, sleeps.sum())
     }
 
     @Test fun plainErrorCodeWithoutCooldownFailsImmediately() {
@@ -196,21 +207,83 @@ class DanmakuLoaderTest {
         assertEquals(count, requested.size)
     }
 
-    @Test fun failuresBackOffAndEventuallyGiveUpSilently() {
-        val (loader, requested) = loader(600_000) { throw IOException("offline") }
+    @Test fun failuresBackOffAndRecoverAfterRepeatedFailures() {
+        var offline = true
+        val (loader, requested) = loader(600_000) { start ->
+            if (offline) throw IOException("offline")
+            windowJson(start, start + 30_000, listOf("恢复$start"))
+        }
         loader.loadUpTo(0)
         assertEquals(1, requested.size)
         loader.loadUpTo(0)
         assertEquals(1, requested.size)
+        repeat(3) {
+            now += 31_000
+            loader.loadUpTo(0)
+        }
+        assertEquals(4, requested.size)
+        offline = false
         now += 31_000
         loader.loadUpTo(0)
-        assertEquals(2, requested.size)
-        now += 31_000
+        assertEquals(7, requested.size)
+        assertEquals(3, loader.buffered)
+    }
+
+    @Test fun emptyReplyDoesNotPermanentlySkipWindow() {
+        var emptyReply = true
+        val (loader, requested) = loader(60_000) { start ->
+            if (emptyReply) "" else windowJson(start, start + 30_000, listOf("恢复$start"))
+        }
+        loader.loadUpTo(0)
+        assertEquals(listOf(0L), requested)
+        emptyReply = false
+        now += 1_000
+        loader.loadUpTo(0)
+        assertEquals(listOf(0L, 0L, 30_000L), requested)
+        assertEquals(2, loader.buffered)
+    }
+
+    @Test fun backwardSeekLoadsWindowsSkippedByForwardSeek() {
+        val (loader, requested) = loader(600_000) { start -> windowJson(start, start + 30_000, listOf("弹幕$start")) }
+        loader.loadUpTo(300_000)
+        requested.clear()
+        loader.loadUpTo(0)
+        assertEquals(listOf(0L, 30_000L, 60_000L), requested)
+        assertEquals(listOf(0L, 30_000L, 60_000L, 300_000L, 330_000L, 360_000L), loader.between(0, 600_000).map { it.offsetMs })
+    }
+
+    @Test fun backwardSeekAfterLoadingEpisodeEndFillsMissingWindows() {
+        val (loader, requested) = loader(120_000) { start -> windowJson(start, start + 30_000, emptyList()) }
+        loader.loadUpTo(90_000)
+        requested.clear()
+        loader.loadUpTo(0)
+        assertEquals(listOf(0L, 30_000L, 60_000L), requested)
+        requested.clear()
+        loader.loadUpTo(90_000)
+        assertTrue(requested.isEmpty())
+    }
+
+    @Test fun serverCooldownAlsoAppliesAfterRepositoryRetries() {
+        val (loader, requested) = loader(600_000) {
+            JSONObject().put("code", 8).put("message", """{"min_ban_time":60}""").toString()
+        }
         loader.loadUpTo(0)
         assertEquals(3, requested.size)
-        now += 31_000
+        now += 30_000
         loader.loadUpTo(0)
         assertEquals(3, requested.size)
+        now += 30_000
+        loader.loadUpTo(0)
+        assertEquals(6, requested.size)
+    }
+
+    @Test fun cancelledLoaderDoesNotRequestMoreWindows() {
+        val (loader, requested) = loader(600_000) { start -> windowJson(start, start + 30_000, emptyList()) }
+        loader.loadUpTo(0)
+        val count = requested.size
+        loader.cancel()
+        loader.loadUpTo(300_000)
+        assertEquals(count, requested.size)
     }
 
     @Test fun betweenFiltersByOffsetRange() {

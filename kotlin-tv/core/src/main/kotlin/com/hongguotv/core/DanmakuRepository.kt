@@ -14,10 +14,8 @@ import java.util.concurrent.TimeUnit
 data class Danmaku(val id: String, val offsetMs: Long, val text: String, val diggCount: Int)
 
 /**
- * Pulls the platform's official time-anchored comments (弹幕) for one episode, one 30-second
- * window per request. All requests are serialized and throttled because the endpoint is
- * gateway-policed; a risk-control reply carries a server-dictated cooldown that is honored
- * before retrying. Empty or censored replies degrade to an empty window instead of failing.
+ * 按时间窗口获取官方弹幕，串行限速并遵守接口要求的风控等待时间。
+ * 只有有效响应才算窗口加载成功，网关空响应或拦截页面保留后续重试机会。
  */
 class DanmakuRepository(
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).callTimeout(45, TimeUnit.SECONDS).build(),
@@ -36,6 +34,7 @@ class DanmakuRepository(
 
     private data class Page(val comments: List<Danmaku>, val nextStartMs: Long, val cursor: String, val hasMore: Boolean)
     private class Cooldown(val ms: Long) : IOException()
+    internal class RetryAfter(val delayMs: Long) : IOException("弹幕接口风控中，请稍后再试")
 
     /** Fetches the window starting at [startMs], following in-window pagination (bounded). */
     @Synchronized
@@ -58,12 +57,13 @@ class DanmakuRepository(
     private fun fetchWithRetry(seriesId: String, vid: String, durationMs: Long, startMs: Long, cursor: String): Page {
         var attempt = 0
         while (true) {
+            RequestScope.ensureActive()
             try {
                 return parse(post(vid, body(seriesId, vid, durationMs, startMs, cursor)), startMs)
             } catch (cooldown: Cooldown) {
-                if (attempt >= MAX_COOLDOWN_RETRIES) throw IOException("弹幕接口风控中，请稍后再试")
+                if (attempt >= MAX_COOLDOWN_RETRIES) throw RetryAfter(cooldown.ms)
                 attempt++
-                sleep(cooldown.ms + (random() * 1000).toLong())
+                pause(cooldown.ms + (random() * 1000).toLong())
             }
         }
     }
@@ -89,11 +89,24 @@ class DanmakuRepository(
             .toString().toByteArray(Charsets.UTF_8)
     }
 
+    /** 等待时响应本集取消，切集后不继续占用线程或补发旧请求。 */
+    private fun pause(durationMs: Long) {
+        var remaining = durationMs
+        while (remaining > 0) {
+            RequestScope.ensureActive()
+            val step = minOf(remaining, 250L)
+            sleep(step)
+            remaining -= step
+        }
+        RequestScope.ensureActive()
+    }
+
     private fun throttle() {
+        RequestScope.ensureActive()
         val now = clock()
         if (lastRequestAt >= 0) {
             val wait = THROTTLE_MS + (random() * THROTTLE_JITTER_MS).toLong() - (now - lastRequestAt)
-            if (wait > 0) sleep(wait)
+            if (wait > 0) pause(wait)
         }
         lastRequestAt = clock()
     }
@@ -111,8 +124,7 @@ class DanmakuRepository(
             .build()
         return RequestScope.execute(http.newCall(request)) { response ->
             if (!response.isSuccessful) throw IOException("弹幕请求失败（HTTP ${response.code}）")
-            // The gateway silently drops intercepted requests with an HTTP 200 empty body;
-            // an empty reply must surface as "no comments", never as a parse crash.
+            // 网关拦截可能返回 HTTP 200 空正文，交给解析层识别并保留重试机会。
             val payload = response.body ?: return@execute ""
             if (payload.contentLength() > MAX_BYTES) throw IOException("弹幕响应过大")
             val bytes = payload.bytes()
@@ -122,20 +134,20 @@ class DanmakuRepository(
     }
 
     private fun parse(raw: String, startMs: Long): Page {
-        if (raw.isBlank()) return Page(emptyList(), startMs + WINDOW_MS, "", false)
+        if (raw.isBlank()) throw IOException("弹幕接口返回空响应")
         val payload = try {
             JSONObject(raw)
         } catch (invalid: Exception) {
-            // Risk-control interceptions sometimes answer plain text; treat them as a dead window.
-            return Page(emptyList(), startMs + WINDOW_MS, "", false)
+            // 非 JSON 的拦截页面不能视为成功，否则整段弹幕会被永久跳过。
+            throw IOException("弹幕接口返回无效响应", invalid)
         }
         if (payload.optInt("code", 0) != 0) {
             val cooldown = cooldownMs(payload.optString("message", payload.optString("msg", "")))
             if (cooldown > 0) throw Cooldown(cooldown)
             throw IOException("弹幕接口暂不可用")
         }
-        val data = payload.optJSONObject("data") ?: return Page(emptyList(), startMs + WINDOW_MS, "", false)
-        val rows = data.optJSONArray("data_list") ?: JSONArray()
+        val data = payload.optJSONObject("data") ?: throw IOException("弹幕响应缺少数据")
+        val rows = data.optJSONArray("data_list") ?: throw IOException("弹幕响应缺少列表")
         val comments = rows.objects().mapNotNull { item ->
             val comment = item.optJSONObject("comment") ?: return@mapNotNull null
             val text = comment.optJSONObject("common")?.optJSONObject("content")?.optString("text", "")?.trim().orEmpty()

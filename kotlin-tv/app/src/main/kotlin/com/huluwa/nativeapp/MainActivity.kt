@@ -85,6 +85,9 @@ class MainActivity: Activity() {
     private var activityInitialized=false
     private val main=Handler(Looper.getMainLooper())
     private val io=Executors.newFixedThreadPool(3)
+    // 弹幕独立串行加载，避免被页面补取、云同步和后台任务阻塞。
+    private val danmakuIo=Executors.newSingleThreadExecutor()
+    private var danmakuJob: java.util.concurrent.Future<*>?=null
     /** 焦点触发封面重载的防抖 tag 键（View.setTag 用），避免使用 R.id 与 Glide 冲突。 */
     private val focusReloadTagKey = 0x7f0e0001
     // 页面请求独占线程，不排在随机推荐补池、云同步等后台任务之后。
@@ -642,7 +645,7 @@ class MainActivity: Activity() {
                 // 三段缓存条带也要跟着每秒刷新：切集后它对应的「下 1/2/3 集」变了，
                 // 下载进度也在持续变化。只在条带已挂载时做，其他页面零开销。
                 if(cacheStripSegments!=null) refreshCacheStrip()
-                danmakuLoader?.let { loader -> if(player?.isPlaying==true) { val position=currentPosition(); io.execute { runCatching { loader.loadUpTo(position) } } } }
+                danmakuLoader?.let { loader -> if(player?.isPlaying==true && danmakuJob?.isDone!=false) { val position=currentPosition(); danmakuJob=danmakuIo.submit { runCatching { loader.loadUpTo(position) } } } }
                 checkTvVideoFirstFrame()
                 maybePrefetch()
                 val p=player; val data=detail
@@ -6541,22 +6544,27 @@ class MainActivity: Activity() {
     }
     /** 切集时该集上次看到的坐标；没有记录（没看过或已看完）返回 0，即从头播。 */
     private fun savedPosition(index: Int): Long = episodeKey(index)?.let { episodePositions[it] } ?: 0L
-    /** Starts the official-comment overlay for online or local playback; safe to call repeatedly. */
+    /** 为在线或本地播放启动官方弹幕，重复启动时取消旧集加载。 */
     private fun startDanmaku() {
         val layer=danmakuView ?: return
         val data=detail ?: return
         val p=player
         if(!library.danmaku || p==null || !playbackReady || playError || p.duration<=0) return
+        danmakuLoader?.cancel()
+        danmakuJob?.cancel(false)
         danmakuLoader=null
         val source=danmakuRepo ?: DanmakuRepository(repository.http,signer=repository.activeSigner).also { danmakuRepo=it }
-        val loader=DanmakuLoader(source,data.series.id,data.episodes[episodeIndex],p.duration)
+        val loader=DanmakuLoader(source,data.series.id,data.episodes[episodeIndex],p.duration,onFailure={ problem ->
+            val reason=problem.message?.takeIf { it.startsWith("弹幕") } ?: problem.javaClass.simpleName
+            RuntimeLog.add("弹幕加载失败，将自动重试：$reason")
+        })
         danmakuLoader=loader
         layer.setBlockedFilter { text -> extras.blocks(text) }
         layer.bind(loader,{ currentPosition() })
         // bind 会把弹幕层置为 VISIBLE；横屏全屏只有沉浸观看才该看到它，这里按控件显隐再压一次
         if(phonePlayerLayout()) phonePlayer?.refreshDanmakuVisibility()
         val startPosition=currentPosition()
-        io.execute { runCatching { loader.loadUpTo(startPosition) } }
+        danmakuJob=danmakuIo.submit { runCatching { loader.loadUpTo(startPosition) } }
     }
     /** 所有播放入口共用弹幕总开关，切换剧集后继续沿用。 */
     private fun toggleDanmaku() {
@@ -6568,6 +6576,8 @@ class MainActivity: Activity() {
         Toast.makeText(this,"已为全部剧集${if(on) "开启" else "关闭"}弹幕",Toast.LENGTH_SHORT).show()
     }
     private fun stopDanmaku(preserveActive: Boolean=false) {
+        danmakuLoader?.cancel()
+        danmakuJob?.cancel(false); danmakuJob=null
         danmakuLoader=null
         danmakuView?.unbind(preserveActive)
     }
@@ -9116,7 +9126,7 @@ class MainActivity: Activity() {
         PendingAppUpdate.setListener(null)
         if(!activityInitialized) {
             main.removeCallbacksAndMessages(null)
-            suggestIo.shutdownNow(); pageIo.shutdownNow(); io.shutdownNow()
+            suggestIo.shutdownNow(); pageIo.shutdownNow(); danmakuIo.shutdownNow(); io.shutdownNow()
             super.onDestroy(); return
         }
         phoneHomeModePrompt?.dismiss(); phoneHomeModePrompt=null
@@ -9133,7 +9143,7 @@ class MainActivity: Activity() {
         if(networkRegistered) connectivity.unregisterNetworkCallback(networkCallback)
         favoriteMonitor.destroy(); tvTools.destroy(); saveProgress(); releasePlayer(); accountManager.destroy(); library.close()
         artwork.close(); releaseCatalogViews(); mediaSession.release(); main.removeCallbacksAndMessages(null)
-        cancelSearchSuggestions(); suggestIo.shutdownNow(); pageIo.shutdownNow(); io.shutdownNow(); playbackCache?.close(); playbackCache=null; episodeDiskCache?.close(); episodeDiskCache=null
+        cancelSearchSuggestions(); suggestIo.shutdownNow(); pageIo.shutdownNow(); danmakuIo.shutdownNow(); io.shutdownNow(); playbackCache?.close(); playbackCache=null; episodeDiskCache?.close(); episodeDiskCache=null
         Thread({ repository.http.dispatcher.cancelAll(); repository.http.connectionPool.evictAll(); repository.http.dispatcher.executorService.shutdown() },"hongguotv-network-cleanup").start()
         super.onDestroy()
         // 开启账号自动同步时保留进程，让串行队列完成最终上传后自行释放网络资源。
