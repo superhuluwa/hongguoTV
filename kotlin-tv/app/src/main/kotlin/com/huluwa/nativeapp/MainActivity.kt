@@ -4080,9 +4080,26 @@ class MainActivity: Activity() {
         renderEmptyHint()
         val seasonButtons=mutableListOf<TextView>()
         val knownSeasons=linkedMapOf<String,Series>()
-        var renderedSeasonIds: List<String>?=null
-        var renderedSeasonStrip: HorizontalScrollView?=null
+        val seasonRow=row().apply { setPadding(0,dp(10),0,dp(2)) }
+        val seasonCount=text("",13f,accent).apply { gravity=Gravity.CENTER }
+        seasonRow.addView(seasonCount,lp(dp(78),dp(42)))
+        val seasonStrip=HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; clipToPadding=false }
+        val seasonLine=row(); seasonStrip.addView(seasonLine)
+        seasonRow.addView(seasonStrip,lp(0,dp(42)).apply { weight=1f })
+        seasonHost.addView(seasonRow)
         lateinit var switchSeason: (Series)->Unit
+        val seasonButtonStrip=SeasonButtonStrip(seasonStrip,seasonLine) { season ->
+            button("") {
+                knownSeasons[season.id]?.let { latest ->
+                    if(latest.id!=data.series.id || loadingSeasonId!=null) switchSeason(latest)
+                }
+            }.apply {
+                tag=season.id
+                layoutParams=lp(-2,-2).apply { rightMargin=dp(8) }
+                maxLines=1; maxWidth=dp(180); ellipsize=TextUtils.TruncateAt.END
+                setOnFocusChangeListener { _,focused -> background=TvVisual.card(this@MainActivity,focused,isSelected) }
+            }
+        }
         fun updateSeasonSelection() {
             seasonButtons.forEach { view ->
                 view.isSelected=view.tag==data.series.id
@@ -4096,44 +4113,15 @@ class MainActivity: Activity() {
             (listOf(current.series)+current.sameName).forEach { knownSeasons[it.id]=it }
             val seasons=SeasonSnapshot.ordered(knownSeasons.values)
             val labels=seasonLabels(seasons)
-            val ids=seasons.map { it.id }
-            if(renderedSeasonIds!=ids) {
-                val focusedId=seasonButtons.firstOrNull { it.hasFocus() }?.tag as? String
-                val oldScrollX=renderedSeasonStrip?.scrollX ?: 0
-                renderedSeasonIds=ids
-                seasonHost.removeAllViews(); seasonButtons.clear(); renderedSeasonStrip=null
-                if(seasons.size>1) {
-                    val seasonRow=row(); seasonRow.setPadding(0,dp(10),0,dp(2))
-                    seasonRow.addView(text("系列 ${seasons.size} 季",13f,accent).apply { gravity=Gravity.CENTER },lp(dp(78),dp(42)))
-                    val strip=HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; clipToPadding=false }
-                    val line=row(); strip.addView(line)
-                    seasons.forEach { season ->
-                        seasonButtons+=addButton(line,"") {
-                            knownSeasons[season.id]?.let { latest ->
-                                if(latest.id!=data.series.id || loadingSeasonId!=null) switchSeason(latest)
-                            }
-                        }.apply {
-                            tag=season.id
-                            maxLines=1; maxWidth=dp(180); ellipsize=TextUtils.TruncateAt.END
-                            setOnFocusChangeListener { _,focused -> background=TvVisual.card(this@MainActivity,focused,isSelected) }
-                        }
-                    }
-                    seasonRow.addView(strip,lp(0,dp(42)).apply { weight=1f })
-                    seasonHost.addView(seasonRow)
-                    renderedSeasonStrip=strip
-                    strip.post {
-                        if(renderedSeasonStrip!==strip || !strip.isAttachedToWindow) return@post
-                        if(focusedId!=null) (seasonButtons.firstOrNull { it.tag==focusedId }
-                            ?: seasonButtons.firstOrNull { it.tag==data.series.id })?.requestFocus()
-                        strip.scrollTo(oldScrollX,0)
-                    }
-                } else if(focusedId!=null) lastAction.requestFocus()
-            }
-            seasonButtons.forEach { view ->
-                val season=knownSeasons[view.tag as? String ?: return@forEach] ?: return@forEach
+            val hadFocus=seasonStrip.hasFocus()
+            seasonButtons.clear()
+            seasonButtons+=seasonButtonStrip.update(seasons,current.series.id) { view,season ->
                 view.text=labels.getValue(season.id)
                 view.contentDescription=listOf(season.title,season.release?.label.orEmpty()).filter { it.isNotBlank() }.joinToString("，")
             }
+            seasonCount.text="系列 ${seasons.size} 季"
+            seasonHost.visibility=if(seasons.size>1) View.VISIBLE else View.GONE
+            if(seasons.size<=1 && hadFocus) lastAction.requestFocus()
             updateSeasonSelection()
         }
         // 每组 20 集，列数随可用宽度调整；只渲染当前组，长剧也保持轻量。
@@ -4267,6 +4255,8 @@ class MainActivity: Activity() {
             nextPager?.let { it.nextFocusUpId=abovePager.id; it.nextFocusDownId=episodes.firstOrNull()?.id ?: it.id; it.nextFocusLeftId=prevPager?.takeIf { previous -> previous.isFocusable }?.id ?: it.id; it.nextFocusRightId=it.id }
             // 季条 ↑ 回操作行、↓ 进翻页/集数；操作行 ↓ 优先进季条，否则直达翻页或第一集
             seasonButtons.forEachIndexed { index,view ->
+                view.nextFocusLeftId=seasonButtons.getOrNull(index-1)?.id ?: view.id
+                view.nextFocusRightId=seasonButtons.getOrNull(index+1)?.id ?: view.id
                 view.nextFocusUpId=lastAction.id
                 view.nextFocusDownId=pagerRow?.id ?: episodes.getOrNull(index.coerceAtMost(episodes.lastIndex))?.id ?: View.NO_ID
             }

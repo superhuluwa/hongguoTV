@@ -371,16 +371,33 @@ class PortraitDetail(
         seasonStrip.addView(seasonLine)
         seasonHost.addView(seasonStrip, lp())
         val knownSeasons = linkedMapOf<String, Series>()
-        val seasonButtons = linkedMapOf<String, TextView>()
+        val seasonButtons = mutableListOf<TextView>()
+        val seasonButtonStrip = SeasonButtonStrip(seasonStrip, seasonLine) { season ->
+            text("", 13f).apply {
+                tag = season.id
+                layoutParams = lp(-2, -2).apply { rightMargin = dp(6) }
+                gravity = Gravity.CENTER
+                maxLines = 1
+                maxWidth = dp(168)
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(13), dp(7), dp(13), dp(7))
+                background = PortraitStyle.selectable(activity, PortraitStyle.raised, radius = 20)
+                setOnClickListener {
+                    knownSeasons[season.id]?.let { latest ->
+                        if (latest.id != data.series.id || loadingSeasonId != null) activity.switchDetailSeasonPhone(latest)
+                    }
+                }
+            }
+        }
         fun updateSeasonSelection() {
-            seasonButtons.forEach { (id, button) ->
-                val selected = id == data.series.id
+            seasonButtons.forEach { button ->
+                val selected = button.tag == data.series.id
                 if (button.isSelected != selected) {
                     button.isSelected = selected
                     button.setTextColor(if (selected) PortraitStyle.onChipSelected else PortraitStyle.text)
                     button.background = PortraitStyle.selectable(activity, if (selected) PortraitStyle.chipSelected else PortraitStyle.raised, radius = 20)
                 }
-                button.alpha = if (id == loadingSeasonId) .5f else 1f
+                button.alpha = if (button.tag == loadingSeasonId) .5f else 1f
             }
         }
         fun renderSeasons(current: Detail) {
@@ -390,39 +407,11 @@ class PortraitDetail(
             (listOf(current.series) + current.sameName).forEach { knownSeasons[it.id] = it }
             val seasons = SeasonSnapshot.ordered(knownSeasons.values)
             seasonHost.visibility = if (seasons.size > 1) View.VISIBLE else View.GONE
-            if (seasons.size <= 1) return
             val labels = seasonLabels(seasons)
-            if (seasonButtons.keys.toList() != seasons.map { it.id }) {
-                val oldScrollX = seasonStrip.scrollX
-                seasonLine.removeAllViews()
-                seasonButtons.clear()
-                seasons.forEach { season ->
-                    val button = text(labels.getValue(season.id), 13f).apply {
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        maxWidth = dp(168)
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(13), dp(7), dp(13), dp(7))
-                        background = PortraitStyle.selectable(activity, PortraitStyle.raised, radius = 20)
-                        setOnClickListener {
-                            knownSeasons[season.id]?.let { latest ->
-                                if (latest.id != data.series.id || loadingSeasonId != null) activity.switchDetailSeasonPhone(latest)
-                            }
-                        }
-                    }
-                    seasonButtons[season.id] = button
-                    seasonLine.addView(button, lp(-2, -2).apply { rightMargin = dp(6) })
-                }
-                seasonStrip.post {
-                    // 首次从第一季展示，后续重绘保持滚动位置，不把当前季移到最左侧。
-                    seasonStrip.scrollTo(oldScrollX, 0)
-                }
-            }
-            seasons.forEach { season ->
-                seasonButtons[season.id]?.apply {
-                    text = labels.getValue(season.id)
-                    contentDescription = listOf(season.title, season.release?.label.orEmpty()).filter { it.isNotBlank() }.joinToString("，")
-                }
+            seasonButtons.clear()
+            seasonButtons += seasonButtonStrip.update(seasons, current.series.id) { button, season ->
+                button.text = labels.getValue(season.id)
+                button.contentDescription = listOf(season.title, season.release?.label.orEmpty()).filter { it.isNotBlank() }.joinToString("，")
             }
             updateSeasonSelection()
         }
