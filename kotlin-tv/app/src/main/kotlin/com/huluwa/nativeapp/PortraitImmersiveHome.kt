@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.huluwa.nativeapp
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
 import android.widget.FrameLayout
@@ -23,6 +26,7 @@ import com.hongguotv.core.RecommendationConsumption
 import com.hongguotv.core.RecommendationMaterial
 import com.hongguotv.core.Series
 import java.io.Closeable
+import kotlin.math.abs
 
 /** 竖屏首页的视频展示方式；上下切作品，完整播放器继续负责剧内切集。 */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -42,7 +46,7 @@ internal class PortraitImmersiveHome(
     private val pageChanges = PageChanges()
     private val header = FrameLayout(activity)
     private val channelTabs = ArrayList<FeedChannelTab>()
-    private val information = PortraitUi.column(activity)
+    private val information = FeedInformation()
     private val title = PortraitUi.text(activity, "", 18f, Color.WHITE)
     private val introRow = PortraitUi.row(activity)
     private val introText = PortraitUi.text(activity, "", 16f, Color.argb(184, 255, 255, 255))
@@ -722,6 +726,95 @@ internal class PortraitImmersiveHome(
             result.add(Triple(series, null, 0))
         }
         return result
+    }
+
+    /** 信息层保留轻点操作，纵向拖动交给同一个分页器处理。 */
+    private inner class FeedInformation : LinearLayout(activity) {
+        private val touchSlop = ViewConfiguration.get(activity).scaledPagingTouchSlop
+        private var downEvent: MotionEvent? = null
+        private var forwarding = false
+        private var multiplePointers = false
+
+        init {
+            orientation = VERTICAL
+        }
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelGesture()
+                    downEvent = MotionEvent.obtain(event)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> multiplePointers = true
+            }
+            val handled = super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                clearGesture()
+            }
+            return handled
+        }
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            if (forwarding) return true
+            val down = downEvent ?: return false
+            if (event.actionMasked != MotionEvent.ACTION_MOVE || multiplePointers || !active || closed ||
+                !pager.isUserInputEnabled || items.size < 2) return false
+            val dx = event.x - down.x
+            val dy = event.y - down.y
+            if (abs(dy) <= touchSlop || abs(dy) <= abs(dx)) return false
+            forwarding = true
+            parent?.requestDisallowInterceptTouchEvent(true)
+            // 补齐按下和当前移动事件，保留原始时间，让分页器沿用拖动、惯性和回弹逻辑。
+            forwardToPager(down)
+            forwardToPager(event)
+            // 父容器接管后，系统会取消标题或按钮的点击，避免滑动误进详情。
+            return true
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!forwarding) return super.onTouchEvent(event)
+            forwardToPager(event)
+            return true
+        }
+
+        private fun forwardToPager(event: MotionEvent) {
+            val forwarded = MotionEvent.obtain(event)
+            forwarded.offsetLocation((left - pager.left).toFloat(), (top - pager.top).toFloat())
+            try {
+                pager.dispatchTouchEvent(forwarded)
+            } finally {
+                forwarded.recycle()
+            }
+        }
+
+        private fun clearGesture() {
+            downEvent?.recycle()
+            downEvent = null
+            if (forwarding) parent?.requestDisallowInterceptTouchEvent(false)
+            forwarding = false
+            multiplePointers = false
+        }
+
+        private fun cancelGesture() {
+            if (forwarding) {
+                downEvent?.let { down ->
+                    val cancel = MotionEvent.obtain(down)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    try {
+                        forwardToPager(cancel)
+                    } finally {
+                        cancel.recycle()
+                    }
+                }
+            }
+            clearGesture()
+        }
+
+        override fun onDetachedFromWindow() {
+            cancelGesture()
+            super.onDetachedFromWindow()
+        }
     }
 
     private inner class FeedChannelTab(val channel: HomeFeedChannel) : FrameLayout(activity) {
