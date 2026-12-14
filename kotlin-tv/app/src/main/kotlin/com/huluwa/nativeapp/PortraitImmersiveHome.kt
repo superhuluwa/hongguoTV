@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.huluwa.nativeapp
 
-import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -747,35 +746,46 @@ internal class PortraitImmersiveHome(
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> multiplePointers = true
             }
-            val handled = super.dispatchTouchEvent(event)
+            if (!forwarding && shouldForward(event)) {
+                // 在分发阶段取消整条子控件触摸链，覆盖继续观看按钮及其文字、图标。
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                try {
+                    super.dispatchTouchEvent(cancel)
+                } finally {
+                    cancel.recycle()
+                }
+                forwarding = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                downEvent?.let(::forwardToPager)
+                if (event.actionMasked == MotionEvent.ACTION_UP) {
+                    // 快速滑动可能缺少移动事件，先让分页器进入拖动状态再处理松手。
+                    val move = MotionEvent.obtain(event)
+                    move.action = MotionEvent.ACTION_MOVE
+                    try {
+                        forwardToPager(move)
+                    } finally {
+                        move.recycle()
+                    }
+                }
+            }
+            val handled = if (forwarding) {
+                forwardToPager(event)
+                true
+            } else super.dispatchTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 clearGesture()
             }
             return handled
         }
 
-        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (forwarding) return true
+        private fun shouldForward(event: MotionEvent): Boolean {
             val down = downEvent ?: return false
-            if (event.actionMasked != MotionEvent.ACTION_MOVE || multiplePointers || !active || closed ||
-                !pager.isUserInputEnabled || items.size < 2) return false
+            if ((event.actionMasked != MotionEvent.ACTION_MOVE && event.actionMasked != MotionEvent.ACTION_UP) ||
+                multiplePointers || !active || closed || !pager.isUserInputEnabled || items.size < 2) return false
             val dx = event.x - down.x
             val dy = event.y - down.y
-            if (abs(dy) <= touchSlop || abs(dy) <= abs(dx)) return false
-            forwarding = true
-            parent?.requestDisallowInterceptTouchEvent(true)
-            // 补齐按下和当前移动事件，保留原始时间，让分页器沿用拖动、惯性和回弹逻辑。
-            forwardToPager(down)
-            forwardToPager(event)
-            // 父容器接管后，系统会取消标题或按钮的点击，避免滑动误进详情。
-            return true
-        }
-
-        @SuppressLint("ClickableViewAccessibility")
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!forwarding) return super.onTouchEvent(event)
-            forwardToPager(event)
-            return true
+            return abs(dy) > touchSlop && abs(dy) > abs(dx)
         }
 
         private fun forwardToPager(event: MotionEvent) {
