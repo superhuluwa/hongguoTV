@@ -3855,7 +3855,7 @@ class MainActivity: Activity() {
         (io as? java.util.concurrent.ThreadPoolExecutor)?.purge()
     }
     /** 先显示本地分季，再后台刷新；分季返回后立即更新界面和缓存，不等待相关推荐或评分。 */
-    fun loadDetailExtras(data: Detail, render: (Detail)->Unit = {}) {
+    fun loadDetailExtras(data: Detail, render: (Detail)->Unit = {}, replaceSeason: ((Detail)->Unit)? = null) {
         if (offlineOnly) return
         cancelDetailExtras()
         val initial=withCachedSeasons(data)
@@ -3866,36 +3866,43 @@ class MainActivity: Activity() {
         val reserved=library.reserved(data.series.id)
         fun active()=!isDestroyed && generation==ticket && !scope.isCancelled && detailExtrasScope===scope &&
             (screen=="detail" || screen=="player") && detail?.series?.id==data.series.id
+        fun applyReservationDetail(primary: Detail) {
+            if(!active()) return
+            val current=detail ?: return
+            // 迁移预约前保留原编号的系列关联，随后统一清理季列表中的旧预告。
+            val seasons=(primary.sameName+current.sameName+current.series)
+                .filter { it.id!=primary.series.id }.distinctBy { it.id }
+            val loaded=withReleaseSchedule(primary.copy(related=current.related,sameName=seasons),current.series)
+            library.observeFavoriteDetail(loaded,acknowledge=true,originalId=data.series.id)
+            val updated=withCachedSeasons(loaded)
+            detail=updated; pendingDetail=updated.series
+            if(updated.episodes.isNotEmpty()) {
+                if(replaceSeason!=null && screen=="detail") {
+                    replaceSeason(updated)
+                    return
+                }
+                playbackAlgorithms.beginPlayback(updated.series.id)
+                val progress=library.progress(updated.series.id)
+                episodeIndex=ResumePlayback.target(updated.episodes,progress?.episodeId,progress?.position ?: 0,progress?.completed==true).index
+                group=episodeIndex/20
+                if(phoneLayout()) {
+                    if(!portraitDetail.updateSeason(root,updated)) renderPhoneDetail(updated)
+                } else showDetail(false)
+                prefetchDetailWindow(episodeIndex)
+            } else if(updated!=current) render(updated)
+        }
         detailExtrasJob=io.submit {
             val result=runCatching { scope.run {
                 if(initial.episodes.isEmpty() && initial.series.upcoming) {
                     val primary=runCatching { repository.reservationDetailForDisplay(initial.series,reserved) }.getOrNull()
                     scope.ensureActive()
                     if(primary!=null) {
-                        main.post {
-                            if(!active()) return@post
-                            val current=detail ?: return@post
-                            val loaded=withReleaseSchedule(primary.copy(related=current.related,
-                                sameName=SeasonSnapshot.merge(current.sameName,primary.sameName)),current.series)
-                            library.observeFavoriteDetail(loaded,acknowledge=true,originalId=data.series.id)
-                            val updated=withCachedSeasons(loaded)
-                            detail=updated; pendingDetail=updated.series
-                            if(updated.episodes.isNotEmpty()) {
-                                playbackAlgorithms.beginPlayback(updated.series.id)
-                                val progress=library.progress(updated.series.id)
-                                episodeIndex=ResumePlayback.target(updated.episodes,progress?.episodeId,progress?.position ?: 0,progress?.completed==true).index
-                                group=episodeIndex/20
-                                if(phoneLayout()) {
-                                    if(!portraitDetail.updateSeason(root,updated)) renderPhoneDetail(updated)
-                                } else showDetail(false)
-                                prefetchDetailWindow(episodeIndex)
-                            } else if(updated!=current) render(updated)
-                        }
+                        main.post { applyReservationDetail(primary) }
                         // 正式分集展示后，由新详情接手辅助请求。
                         if(primary.episodes.isNotEmpty()) return@run primary
                     }
                 }
-                repository.detail(data.series.id,refreshSeasons=true,onSeasons={ rows ->
+                val extras=repository.detail(data.series.id,refreshSeasons=true,onSeasons={ rows ->
                     main.post {
                         if(!active()) return@post
                         val current=detail ?: return@post
@@ -3904,6 +3911,18 @@ class MainActivity: Activity() {
                         if(screen=="detail" && updated!=current) render(updated)
                     }
                 })
+                if(initial.episodes.isNotEmpty() || !initial.series.upcoming) return@run extras
+                val seasons=SeasonSnapshot.merge(initial.sameName+initial.series,extras.sameName+extras.series)
+                val replacement=SeasonSnapshot.publishedReplacement(initial.series,seasons) ?: return@run extras
+                // 系列列表确认换号后，再读取正式分集；无需先收藏预约或重新进入详情。
+                val published=runCatching { repository.seriesDetail(replacement.id,refresh=true) }.getOrNull()
+                scope.ensureActive()
+                val resolved=published?.let { loaded -> loaded.copy(series=loaded.series.copy(
+                    seasonIndex=loaded.series.seasonIndex.takeIf { it>0 } ?: replacement.seasonIndex)) }
+                if(resolved!=null && resolved.episodes.isNotEmpty() &&
+                    SeasonSnapshot.publishedReplacement(initial.series,listOf(resolved.series))?.id==replacement.id) {
+                    resolved.copy(sameName=(seasons+initial.series).filter { it.id!=resolved.series.id },seasonsLoaded=true)
+                } else extras
             } }.getOrNull()
             main.post {
                 // 即使页面已经离开，也把刚取回的评分落入本机，下一次进入可直接展示。
@@ -3911,9 +3930,13 @@ class MainActivity: Activity() {
                     library.cacheRating(result.series.id,result.social.rating,result.social.ratingCount)
                 }
                 if(!active()) return@post
+                val current=detail ?: return@post
+                if(result!=null && current.episodes.isEmpty() && current.series.upcoming && result.episodes.isNotEmpty()) {
+                    applyReservationDetail(result)
+                    return@post
+                }
                 detailExtrasScope=null; detailExtrasJob=null
                 if(result!=null) {
-                    val current=detail ?: return@post
                     val updated=withCachedSeasons(current.copy(related=result.related,social=result.social))
                     detail=updated
                     if(screen=="detail" && updated!=current) render(updated)
@@ -4089,12 +4112,14 @@ class MainActivity: Activity() {
         seasonHost.addView(seasonRow)
         lateinit var switchSeason: (Series)->Unit
         val seasonButtonStrip=SeasonButtonStrip(seasonStrip,seasonLine) { season ->
-            button("") {
-                knownSeasons[season.id]?.let { latest ->
-                    if(latest.id!=data.series.id || loadingSeasonId!=null) switchSeason(latest)
-                }
-            }.apply {
+            button("") {}.apply {
                 tag=season.id
+                setOnClickListener {
+                    val id=tag as? String ?: return@setOnClickListener
+                    knownSeasons[id]?.let { latest ->
+                        if(latest.id!=data.series.id || loadingSeasonId!=null) switchSeason(latest)
+                    }
+                }
                 layoutParams=lp(-2,-2).apply { rightMargin=dp(8) }
                 maxLines=1; maxWidth=dp(180); ellipsize=TextUtils.TruncateAt.END
                 setOnFocusChangeListener { _,focused -> background=TvVisual.card(this@MainActivity,focused,isSelected) }
@@ -4108,10 +4133,11 @@ class MainActivity: Activity() {
             }
         }
         fun renderSeasons(current: Detail) {
-            // 主详情未补齐分季时沿用已知季列表，避免季条消失或横向滚动复位。
-            if(current.seasonsLoaded) knownSeasons.clear()
-            (listOf(current.series)+current.sameName).forEach { knownSeasons[it.id]=it }
-            val seasons=SeasonSnapshot.ordered(knownSeasons.values)
+            // 主详情尚未补齐分季时保留其他季，同时移除已被正式季接替的旧预告。
+            val seasons=SeasonSnapshot.merge(if(current.seasonsLoaded) emptyList() else knownSeasons.values.toList(),
+                listOf(current.series)+current.sameName)
+            knownSeasons.clear()
+            seasons.forEach { knownSeasons[it.id]=it }
             val labels=seasonLabels(seasons)
             val hadFocus=seasonStrip.hasFocus()
             seasonButtons.clear()
@@ -4296,6 +4322,52 @@ class MainActivity: Activity() {
             if(seasonId!=null) episodeStatus?.text="正在切换…"
             updateSeasonSelection()
         }
+        fun applySeasonDetail(result: Detail) {
+            if(screen!="detail" || body.parent!==root) return
+            val ticket=generation
+            pendingDetail=result.series
+            val previousCover=data.series.cover
+            val oldScrollY=scroll.scrollY
+            val oldSeasonTop=seasonHost.top
+            data=result; detail=result
+            playbackAlgorithms.beginPlayback(result.series.id)
+            hasEpisodes=result.episodes.isNotEmpty()
+            if(hasEpisodes) {
+                val saved=library.progress(result.series.id)
+                episodeIndex=ResumePlayback.target(result.episodes,saved?.episodeId,saved?.position ?: 0,saved?.completed==true).index
+            } else episodeIndex=0
+            group=episodeIndex/20; detailEpisodePage=episodeIndex/pageSize
+            progress=library.progress(result.series.id)
+            resumeIndex=progress?.let { result.episodes.indexOf(it.episodeId).takeIf { n -> n>=0 } } ?: 0
+            resumePosition=progress?.takeIf { !it.completed && resumeIndex==it.episodeIndex }?.position ?: 0
+            watched=library.watched(result.series.id)
+            heroTitle.text=result.series.title
+            metadataView.text=metadata(result)
+            synopsis.text=result.series.description.ifBlank { if(hasEpisodes) "选择剧集开始观看" else "暂无简介" }
+            play.text=if(watched) "重新观看" else if(progress?.completed==false) "继续第 ${resumeIndex+1} 集" else "开始观看"
+            play.visibility=if(hasEpisodes) View.VISIBLE else View.GONE
+            favorite.text=library.favoriteActionLabel(result.series)
+            jump.visibility=if(hasEpisodes) View.VISIBLE else View.GONE
+            firstAction=if(hasEpisodes) play else favorite
+            lastAction=if(hasEpisodes) jump else synopsisButton
+            renderEmptyHint()
+            if(result.series.cover!=previousCover) artwork.load(image,result.series.cover,keepCurrentImage=true)
+            renderEpisodes()
+            setSeasonLoading(null)
+            renderExtras(result)
+            // 上方标题、简介或评分高度变化后，维持季条在屏幕里的位置。
+            val observer=content.viewTreeObserver
+            observer.addOnPreDrawListener(object: ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if(observer.isAlive) observer.removeOnPreDrawListener(this)
+                    if(generation==ticket && body.parent===root && oldScrollY>0)
+                        scroll.scrollTo(0,(oldScrollY+seasonHost.top-oldSeasonTop).coerceAtLeast(0))
+                    return true
+                }
+            })
+            loadDetailExtras(result,::renderExtras,::applySeasonDetail)
+            if(hasEpisodes) prefetchDetailWindow(episodeIndex)
+        }
         switchSeason=switch@{ series ->
             if(series.id==loadingSeasonId || (series.id==data.series.id && loadingSeasonId==null)) return@switch
             favoriteMonitor.stop()
@@ -4309,48 +4381,7 @@ class MainActivity: Activity() {
                 if(generation!=ticket || screen!="detail" || body.parent!==root) return@apply
                 val result=withCachedSeasons(withReleaseSchedule(loaded,scheduled))
                 library.observeFavoriteDetail(result,acknowledge=true,originalId=series.id)
-                pendingDetail=result.series
-                val previousCover=data.series.cover
-                val oldScrollY=scroll.scrollY
-                val oldSeasonTop=seasonHost.top
-                data=result; detail=result
-                playbackAlgorithms.beginPlayback(result.series.id)
-                hasEpisodes=result.episodes.isNotEmpty()
-                if(hasEpisodes) {
-                    val saved=library.progress(result.series.id)
-                    episodeIndex=ResumePlayback.target(result.episodes,saved?.episodeId,saved?.position ?: 0,saved?.completed==true).index
-                } else episodeIndex=0
-                group=episodeIndex/20; detailEpisodePage=episodeIndex/pageSize
-                progress=library.progress(result.series.id)
-                resumeIndex=progress?.let { result.episodes.indexOf(it.episodeId).takeIf { n -> n>=0 } } ?: 0
-                resumePosition=progress?.takeIf { !it.completed && resumeIndex==it.episodeIndex }?.position ?: 0
-                watched=library.watched(result.series.id)
-                heroTitle.text=result.series.title
-                metadataView.text=metadata(result)
-                synopsis.text=result.series.description.ifBlank { if(hasEpisodes) "选择剧集开始观看" else "暂无简介" }
-                play.text=if(watched) "重新观看" else if(progress?.completed==false) "继续第 ${resumeIndex+1} 集" else "开始观看"
-                play.visibility=if(hasEpisodes) View.VISIBLE else View.GONE
-                favorite.text=library.favoriteActionLabel(result.series)
-                jump.visibility=if(hasEpisodes) View.VISIBLE else View.GONE
-                firstAction=if(hasEpisodes) play else favorite
-                lastAction=if(hasEpisodes) jump else synopsisButton
-                renderEmptyHint()
-                if(result.series.cover!=previousCover) artwork.load(image,result.series.cover,keepCurrentImage=true)
-                renderEpisodes()
-                setSeasonLoading(null)
-                renderExtras(result)
-                // 上方标题、简介或评分高度变化后，维持季条在屏幕里的位置。
-                val observer=content.viewTreeObserver
-                observer.addOnPreDrawListener(object: ViewTreeObserver.OnPreDrawListener {
-                    override fun onPreDraw(): Boolean {
-                        if(observer.isAlive) observer.removeOnPreDrawListener(this)
-                        if(generation==ticket && body.parent===root && oldScrollY>0)
-                            scroll.scrollTo(0,(oldScrollY+seasonHost.top-oldSeasonTop).coerceAtLeast(0))
-                        return true
-                    }
-                })
-                loadDetailExtras(result,::renderExtras)
-                if(hasEpisodes) prefetchDetailWindow(episodeIndex)
+                applySeasonDetail(result)
             }
             val cached=cachedSeriesDetail(series)
             if(cached?.episodes?.isNotEmpty()==true) apply(cached)
@@ -4362,13 +4393,13 @@ class MainActivity: Activity() {
                     renderEpisodes()
                     setSeasonLoading(null)
                     renderExtras(data)
-                    loadDetailExtras(data,::renderExtras)
+                    loadDetailExtras(data,::renderExtras,::applySeasonDetail)
                     Toast.makeText(this,"切换失败，请重试",Toast.LENGTH_SHORT).show()
                 }
             })
         }
         renderExtras(data)
-        loadDetailExtras(data,::renderExtras)
+        loadDetailExtras(data,::renderExtras,::applySeasonDetail)
         // 翻页后焦点留在翻页按钮上，方便连按继续翻；翻到头/尾时落到另一个仍能用的按钮，
         // 避免焦点停在一个按下没反应的按钮上。
         val pagerTarget=when {

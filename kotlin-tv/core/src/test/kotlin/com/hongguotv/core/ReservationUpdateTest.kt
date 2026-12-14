@@ -82,10 +82,35 @@ class ReservationUpdateTest {
         val result = repo.reservationDetailForDisplay(source, reserved = true)
         assertEquals("200", result.series.id)
         assertEquals(listOf("901"), result.episodes)
-        assertEquals(listOf("300", "400"), result.sameName.map { it.id })
+        assertEquals(listOf("300", "400", source.id), result.sameName.map { it.id })
+        assertEquals(listOf("300", "400", "200"),
+            SeasonSnapshot.merge(result.sameName, listOf(result.series)).map { it.id })
         val state = LibraryIndex(LibraryData(listOf(source), emptyList(), emptySet(), emptyList(), LibrarySettings()))
         assertTrue(state.observeFavoriteDetail(result, 1, acknowledge = true, originalId = source.id))
         assertEquals(listOf("200"), state.availableFavorites().map { it.id })
+    }
+
+    @Test fun `官方系列换号改季名换海报后仍能确认正式分集并迁移预约`() {
+        val onlineTitle = title.replace("三季", "第三季")
+        val onlineCover = "https://example.com/new.jpg"
+        val repo = repository { request -> when (request.url.encodedPath) {
+            detailPath -> {
+                if (id(request) == source.id) throw IOException("旧预告已失效")
+                JSONObject(video("200", listOf("901"), onlineTitle)).apply {
+                    getJSONObject("data").getJSONObject("200").getJSONObject("video_data").put("cover", onlineCover)
+                }.toString()
+            }
+            planPath -> plan(card(name = onlineTitle).put("cover", onlineCover))
+            else -> throw AssertionError("官方系列已确认同季，不应继续搜索")
+        } }
+        val result = repo.reservationUpdate(source)
+        assertEquals("200", result.series.id)
+        assertEquals(listOf("901"), result.episodes)
+        assertFalse(ReservationMatch.matches(source, result.series))
+        val state = LibraryIndex(LibraryData(listOf(source), emptyList(), emptySet(), emptyList(), LibrarySettings()))
+        assertTrue(state.observeFavoriteDetail(result, 1, originalId = source.id))
+        assertTrue(state.reserved("200"))
+        assertFalse(state.favorite(source.id))
     }
 
     @Test fun `未来排期继续使用单部预告详情`() {

@@ -70,6 +70,30 @@ class ReservationMatchTest {
         assertTrue(state.reservedFavorites().isEmpty())
     }
 
+    @Test fun `官方系列确认改名换海报后迁移预约并保留分组`() {
+        val online = published().copy(title = "全球死考：刚下刑场你让我去考试第三季",
+            cover = "https://example.com/new.jpg")
+        assertFalse(ReservationMatch.matches(trailer, online))
+        val state = library(trailer)
+        state.setGroup(trailer.id, "追更")
+        val loaded = detail(online).copy(sameName = listOf(trailer))
+        assertTrue(state.observeFavoriteDetail(loaded, 10, originalId = trailer.id))
+        assertFalse(state.favorite(trailer.id))
+        assertTrue(state.reserved(online.id))
+        assertEquals("追更", state.groupOf(online.id))
+        assertTrue(state.observeFavoriteDetail(loaded, 20, acknowledge = true))
+        assertEquals(listOf(online.id), state.availableFavorites().map { it.id })
+    }
+
+    @Test fun `缺少同系列凭据时不能因改名合并不同海报的作品`() {
+        val online = published().copy(title = "全球死考：刚下刑场你让我去考试第三季",
+            cover = "https://example.com/new.jpg")
+        val state = library(trailer)
+        assertFalse(state.observeFavoriteDetail(detail(online), 10, originalId = trailer.id))
+        assertTrue(state.reserved(trailer.id))
+        assertFalse(state.favorite(online.id))
+    }
+
     @Test fun `错误季号与未取得分集的候选不能替换预约`() {
         val state = library(trailer)
         assertFalse(state.observeFavoriteDetail(detail(published().copy(title = "全球死考：刚下刑场你让我去考试四季")), 10, originalId = trailer.id))

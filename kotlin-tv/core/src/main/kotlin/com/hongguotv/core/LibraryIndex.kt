@@ -115,14 +115,19 @@ class LibraryIndex(data: LibraryData, updates: Map<String, FavoriteUpdate> = emp
         val id = detail.series.id
         val count = detail.episodes.size
         var sourceId = originalId
+        fun sameSeriesReservation(source: Series): Boolean = detail.sameName.any { it.id == source.id } &&
+            SeasonSnapshot.publishedReplacement(source, detail.sameName + detail.series)?.id == id
         // 从搜索直接打开正式作品时，也应关联此前保存的同名同季预约。
         if (sourceId == id && acknowledge && count > 0) {
-            ReservationMatch.select(detail.series, reservedFavorites().filter { it.id != id })?.let { sourceId = it.id }
+            val reservations = reservedFavorites().filter { it.id != id }
+            val source = ReservationMatch.select(detail.series, reservations)
+                ?: reservations.filter(::sameSeriesReservation).singleOrNull()
+            source?.let { sourceId = it.id }
         }
         var migrated = false
         if (sourceId != id && favorite(sourceId) && count > 0) {
             val source = favoriteRows.first { it.id == sourceId }
-            if (!reserved(sourceId) || !ReservationMatch.matches(source, detail.series) ||
+            if (!reserved(sourceId) || (!ReservationMatch.matches(source, detail.series) && !sameSeriesReservation(source)) ||
                 now < maxOf(updateRows[sourceId]?.checkedAt ?: 0L, updateRows[id]?.checkedAt ?: 0L)) return false
             val update = listOfNotNull(updateRows[sourceId], updateRows[id]).maxByOrNull { it.checkedAt }
             val group = groupById[id] ?: groupById[sourceId]

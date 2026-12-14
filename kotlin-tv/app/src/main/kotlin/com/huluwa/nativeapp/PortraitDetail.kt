@@ -383,7 +383,8 @@ class PortraitDetail(
                 setPadding(dp(13), dp(7), dp(13), dp(7))
                 background = PortraitStyle.selectable(activity, PortraitStyle.raised, radius = 20)
                 setOnClickListener {
-                    knownSeasons[season.id]?.let { latest ->
+                    val id = tag as? String ?: return@setOnClickListener
+                    knownSeasons[id]?.let { latest ->
                         if (latest.id != data.series.id || loadingSeasonId != null) activity.switchDetailSeasonPhone(latest)
                     }
                 }
@@ -402,10 +403,11 @@ class PortraitDetail(
         }
         fun renderSeasons(current: Detail) {
             if (current.series.id != data.series.id) return
-            // 缓存和联网结果都是完整列表；尚未取到分季时才沿用切季前的条目。
-            if (current.seasonsLoaded) knownSeasons.clear()
-            (listOf(current.series) + current.sameName).forEach { knownSeasons[it.id] = it }
-            val seasons = SeasonSnapshot.ordered(knownSeasons.values)
+            // 尚未取到分季时保留其他季，同时移除已被正式季接替的旧预告。
+            val seasons = SeasonSnapshot.merge(if (current.seasonsLoaded) emptyList() else knownSeasons.values.toList(),
+                listOf(current.series) + current.sameName)
+            knownSeasons.clear()
+            seasons.forEach { knownSeasons[it.id] = it }
             seasonHost.visibility = if (seasons.size > 1) View.VISIBLE else View.GONE
             val labels = seasonLabels(seasons)
             seasonButtons.clear()

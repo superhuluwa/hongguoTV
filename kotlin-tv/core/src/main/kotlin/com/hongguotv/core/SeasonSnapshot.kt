@@ -21,6 +21,11 @@ object SeasonSnapshot {
         compareBy<Series> { seriesSeasonNumber(it).let { number -> if (number == Int.MAX_VALUE) 1 else number } }
             .thenBy { it.id })
 
+    /** 仅用于已确认的同系列列表，正式季上线后接替同名同季且无歧义的旧预告。 */
+    fun publishedReplacement(source: Series, items: Collection<Series>): Series? =
+        if (!source.upcoming) null else ReservationMatch.select(source,
+            items.filter { it.id != source.id && !it.upcoming }, sameSeries = true)
+
     /** 各季接口可能只返回部分条目，合并同系列的已知季，并用收藏恢复旧版丢失的季。 */
     fun merge(known: List<Series>, incoming: List<Series>, favorites: List<Series> = emptyList()): List<Series> {
         val rows = linkedMapOf<String, Series>()
@@ -50,11 +55,11 @@ object SeasonSnapshot {
                 if (season.first !in established) continue
                 val previous = occupied[season].orEmpty()
                 if (previous.isEmpty() || (!item.upcoming && previous.all { it.upcoming } &&
-                        previous.any { ReservationMatch.matches(it, item) })) rows[item.id] = item
+                        previous.any { ReservationMatch.matches(it, item, sameSeries = true) })) rows[item.id] = item
             }
         }
         val published = rows.values.filterNot { it.upcoming }
-        return ordered(rows.values.filterNot { it.upcoming && ReservationMatch.select(it, published) != null })
+        return ordered(rows.values.filterNot { publishedReplacement(it, published) != null })
     }
 
     fun retain(items: List<Series>) = items.filter { validId(it.id) && it.title.isNotBlank() }

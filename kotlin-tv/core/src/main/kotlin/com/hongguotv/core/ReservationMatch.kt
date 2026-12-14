@@ -24,7 +24,7 @@ internal object ReservationMatch {
 
     fun familyName(series: Series): String = key(series.title).name
 
-    fun matches(source: Series, candidate: Series): Boolean {
+    fun matches(source: Series, candidate: Series, sameSeries: Boolean = false): Boolean {
         if (source.title.isBlank() || candidate.title.isBlank()) return false
         val a = key(source.title)
         val b = key(candidate.title)
@@ -32,13 +32,13 @@ internal object ReservationMatch {
         val candidateSeason = b.number ?: candidate.seasonIndex.takeIf { it > 0 }
         if (a.name != b.name || sourceSeason != candidateSeason) return false
         if (a.number != null && b.number != null && a.kind != b.kind) return false
-        // 平台可能同时存在「三季」与「第三季」两个版本，跨这种命名必须有同海报佐证。
-        return a.number == null || b.number == null || a.ordinal == b.ordinal ||
+        // 公开搜索仍需同海报佐证；已确认来自同一系列的条目允许上线后调整季名写法和海报。
+        return sameSeries || a.number == null || b.number == null || a.ordinal == b.ordinal ||
             cover(source.cover).let { it.isNotBlank() && it == cover(candidate.cover) }
     }
 
-    fun select(source: Series, candidates: List<Series>): Series? {
-        val matching = candidates.distinctBy { it.id }.filter { matches(source, it) }
+    fun select(source: Series, candidates: List<Series>, sameSeries: Boolean = false): Series? {
+        val matching = candidates.distinctBy { it.id }.filter { matches(source, it, sameSeries) }
         val sourceTitle = compact(source.title)
         val sourceCover = cover(source.cover)
         fun score(candidate: Series) = (if (compact(candidate.title) == sourceTitle) 4 else 0) +

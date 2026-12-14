@@ -998,17 +998,18 @@ open class ContentRepository(
                 val original = read { seriesDetail(series.id, refresh = true) }
                 if (original?.episodes?.isNotEmpty() == true) return@run original
                 val attempted = mutableSetOf(series.id)
-                fun resolve(candidates: List<Series>): Detail? {
+                fun resolve(candidates: List<Series>, sameSeries: Boolean = false): Detail? {
                     val matching = candidates.filter { it.id !in attempted && !it.upcoming }
-                    val candidate = ReservationMatch.select(series, matching) ?: return null
+                    val candidate = ReservationMatch.select(series, matching, sameSeries) ?: return null
                     attempted += candidate.id
                     return read { seriesDetail(candidate.id, refresh = true) }
-                        ?.takeIf { it.episodes.isNotEmpty() && ReservationMatch.matches(series, it.series) }
+                        ?.takeIf { it.episodes.isNotEmpty() && ReservationMatch.matches(series, it.series, sameSeries) }
                 }
                 val seasons = read { planSeasons(series.id) }.orEmpty()
                 fun withKnownSeasons(detail: Detail): Detail = detail.copy(
-                    sameName = SeasonSnapshot.ordered(seasons.filter { it.id != series.id && it.id != detail.series.id }))
-                resolve(seasons)?.let { return@run withKnownSeasons(it) }
+                    // 保留原预告作为同系列凭据，收藏迁移后再由分季合并统一移除。
+                    sameName = SeasonSnapshot.ordered((seasons + series).filter { it.id != detail.series.id }))
+                resolve(seasons, sameSeries = true)?.let { return@run withKnownSeasons(it) }
                 val found = read { search(series.title, refresh = true).items }
                 resolve(seasons + found.orEmpty())?.let { return@run withKnownSeasons(it) }
                 // 某条查询失败时保留失败状态，不能把未查完整的结果记作成功并长时间跳过。
