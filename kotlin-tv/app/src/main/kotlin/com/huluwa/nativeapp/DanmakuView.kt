@@ -10,12 +10,13 @@ import com.hongguotv.core.Danmaku
 import com.hongguotv.core.DanmakuEmoji
 import com.hongguotv.core.DanmakuLoader
 import com.hongguotv.core.DanmakuPrefs
-import com.hongguotv.core.DanmakuRepository
 import java.util.ArrayDeque
+import kotlin.random.Random
 
 /**
  * 弹幕随播放进度滚动，暂停与倍速变化沿用播放时钟。
- * 到时的弹幕先进入有限队列，等待轨道入口空出后错峰显示，避免拥挤时整批丢弃。
+ * 新到弹幕优先入场，拥挤时转入补充队列，在新弹幕空档随机补入。
+ * 补充队列只在积压超出上限时丢弃最旧部分，避免固定超时把两波之间的供给清空。
  * 同屏及队列中的相同文字只保留一条，切集时只保留已经在屏上滚动的弹幕。
  */
 class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_000L) : View(context) {
@@ -27,10 +28,14 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         val carriedOver: Boolean = false,
     )
 
-    private data class Pending(val comment: Danmaku, val text: String, val width: Float, val expiresAtMs: Long)
+    private data class Pending(val comment: Danmaku, val text: String, val width: Float, val queuedAtMs: Long)
 
     private val active = ArrayList<Active>()
-    private val pending = ArrayDeque<Pending>()
+    private val incoming = ArrayDeque<Pending>()
+    private val pending = ArrayList<Pending>()
+    private var freshLaunched = 0
+    private var queuedLaunched = 0
+    private var droppedQueued = 0
     private var nextLaunchMs = 0L
     private var nextTrack = 0
     var loader: DanmakuLoader? = null
@@ -85,6 +90,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         relayout()
         if (paint.textSize != oldTextSize || maxTracks != oldMaxTracks) {
             active.clear()
+            incoming.clear()
             pending.clear()
             nextLaunchMs = animationPositionMs
             nextTrack = 0
@@ -114,6 +120,9 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         emitFromMs = lastEmit
         lastPumpAt = 0L
         lastStatusAt = 0L
+        freshLaunched = 0
+        queuedLaunched = 0
+        droppedQueued = 0
         running = true
         dirty = true
         visibility = VISIBLE
@@ -123,6 +132,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     fun setBlockedFilter(filter: (String) -> Boolean) {
         blocked = filter
         active.removeAll { blocked(it.text) }
+        incoming.removeAll { blocked(it.comment.text) || blocked(it.text) }
         pending.removeAll { blocked(it.comment.text) || blocked(it.text) }
         dirty = true
         invalidate()
@@ -143,6 +153,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
             animationPositionMs = 0L
             visibility = GONE
         }
+        incoming.clear()
         pending.clear()
         nextLaunchMs = animationPositionMs
         nextTrack = 0
@@ -156,6 +167,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     fun seekTo(positionMs: Long) {
         // 下一集跳片头或定位进度时，上集已经显示的弹幕仍应完整播完。
         active.removeAll { !it.carriedOver }
+        incoming.clear()
         pending.clear()
         nextLaunchMs = animationPositionMs
         nextTrack = 0
@@ -171,6 +183,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
         super.onSizeChanged(w, h, oldw, oldh)
         relayout()
         active.clear()
+        incoming.clear()
         pending.clear()
         nextLaunchMs = animationPositionMs
         nextTrack = 0
@@ -210,14 +223,17 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
                 val key = if (comment.id.isNotEmpty()) "id:${comment.id}" else "anonymous:${comment.offsetMs}:${comment.text}"
                 if (emitted.add(key)) enqueue(comment)
             }
-            launchPending(position)
+            launchPending()
             lastEmit = position
             dirty = true
         }
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastStatusAt >= 5_000L) {
             lastStatusAt = now
-            RuntimeLog.add("弹幕显示：positionMs=$position buffered=${loader.buffered} active=${active.size} pending=${pending.size} visibility=$visibility size=${width}x$height")
+            RuntimeLog.add("弹幕显示：positionMs=$position buffered=${loader.buffered} active=${active.size} pending=${incoming.size+pending.size} fresh=${incoming.size} queued=${pending.size} freshSent=$freshLaunched queuedSent=$queuedLaunched discarded=$droppedQueued visibility=$visibility size=${width}x$height")
+            freshLaunched = 0
+            queuedLaunched = 0
+            droppedQueued = 0
         }
         if (position > 0 && now - lastPumpAt > 1_000) {
             lastPumpAt = now
@@ -232,26 +248,41 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
     private fun enqueue(comment: Danmaku) {
         if (blocked(comment.text)) return
         val text = DanmakuEmoji.display(comment.text).trim()
-        if (text.isEmpty() || active.any { it.text == text } || pending.any { it.text == text }) return
-        if (pending.size >= MAX_PENDING) return
-        // 接口按三十秒窗口返回，精选弹幕可能集中在窗口前半段。
-        // 队列至少保留到本窗口结束，避免十秒就丢弃积压弹幕，导致下一波到来前断档。
-        val windowEnd = (comment.offsetMs / DanmakuRepository.WINDOW_MS + 1) * DanmakuRepository.WINDOW_MS
-        val expiresAt = maxOf(comment.offsetMs + MIN_QUEUE_RETENTION_MS, windowEnd)
-        pending.addLast(Pending(comment, text, paint.measureText(text), expiresAt))
+        if (text.isEmpty() || active.any { it.text == text }) return
+        // 相同文字以新到的一条为准，旧队列不能挡住更新的弹幕。
+        incoming.removeAll { it.text == text }
+        pending.removeAll { it.text == text }
+        incoming.addLast(Pending(comment, text, paint.measureText(text), animationPositionMs))
     }
 
-    /** 拥挤时暂存弹幕，使用实际入场时刻滚动，避免晚入场的文字突然出现在屏幕中间。 */
-    private fun launchPending(position: Long) {
-        val duration = loader?.durationMs?.takeIf { it > 0 } ?: Long.MAX_VALUE
-        pending.removeAll { position > minOf(it.expiresAtMs, duration) }
-        if (pending.isEmpty() || pxPerMs <= 0f || animationPositionMs < nextLaunchMs) return
+    /** 未能及时入场的新弹幕转入补充队列，保留到有空位时随机补入。 */
+    private fun queueWaitingComments() {
+        while (incoming.isNotEmpty() && animationPositionMs - incoming.peekFirst().queuedAtMs >= FRESH_PRIORITY_MS) {
+            pending.add(incoming.removeFirst())
+        }
+        val overflow = pending.size - MAX_PENDING
+        if (overflow > 0) {
+            pending.subList(0, overflow).clear()
+            droppedQueued += overflow
+        }
+    }
+
+    /** 新弹幕始终优先；空档随机补旧弹幕，按实际入场时刻从右侧滚动。 */
+    private fun launchPending() {
+        queueWaitingComments()
+        if ((incoming.isEmpty() && pending.isEmpty()) || pxPerMs <= 0f || animationPositionMs < nextLaunchMs) return
         val widthF = width.toFloat()
         for (offset in 0 until tracks) {
             val track = (nextTrack + offset) % tracks
             val last = active.lastOrNull { it.track == track }
             if (last != null && x(last) + last.width >= widthF - gapPx) continue
-            val item = pending.removeFirst()
+            val item = if (incoming.isNotEmpty()) {
+                freshLaunched++
+                incoming.removeFirst()
+            } else {
+                queuedLaunched++
+                pending.removeAt(Random.nextInt(pending.size))
+            }
             active.add(Active(animationPositionMs, item.text, item.width, track))
             // 行间错峰、轮流使用轨道，避免同一批弹幕同时出现又同时滚完。
             nextLaunchMs = animationPositionMs + MIN_LAUNCH_GAP_MS
@@ -273,7 +304,7 @@ class DanmakuView(context: Context, textSizeSp: Float = 20f, crossMs: Long = 9_0
 
     companion object {
         private const val MAX_PENDING = 180
-        private const val MIN_QUEUE_RETENTION_MS = 10_000L
+        private const val FRESH_PRIORITY_MS = 1_000L
         private const val MIN_LAUNCH_GAP_MS = 250L
         private const val LATE_ARRIVAL_MS = 5_000L
         private const val SEEK_TOLERANCE_MS = 250L
