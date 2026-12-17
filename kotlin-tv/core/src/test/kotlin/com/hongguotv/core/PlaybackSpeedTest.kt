@@ -7,7 +7,7 @@ import java.util.Locale
 
 class PlaybackSpeedTest {
     @Test fun invalidSavedSpeedsResetToNormal() {
-        for(value in listOf(Float.NaN,Float.POSITIVE_INFINITY,0f,-1f,3f)) {
+        for(value in listOf(Float.NaN,Float.POSITIVE_INFINITY,0f,-1f,3.5f)) {
             assertEquals(1f,PlaybackSpeed.normalize(value))
         }
         assertEquals(1.5f,PlaybackSpeed.normalize(1.5f))

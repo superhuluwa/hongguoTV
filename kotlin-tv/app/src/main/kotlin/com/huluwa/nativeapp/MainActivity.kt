@@ -6369,6 +6369,7 @@ class MainActivity: Activity() {
         val content=column()
         content.addView(TvDialog.title(this,if(inPlayer) "本剧倍速" else "全局默认倍速"))
         if(inPlayer) content.addView(text("只对当前这部剧生效，不改「设置 → 播放」里的默认倍速",12f,muted).apply { setPadding(dp(8),0,dp(8),dp(8)) })
+        val optionsHost=column()
         lateinit var dialog: AlertDialog
         // 同清晰度选择器：按钮比 ListView 更可靠，电视上不会出现「按了没反应」
         val items=mutableListOf<TextView>()
@@ -6386,8 +6387,13 @@ class MainActivity: Activity() {
             // 选项只是文字行，居中排版既费横向空间又难扫读；左对齐后弹窗可以收得很窄
             item.gravity=Gravity.CENTER_VERTICAL
             item.setPadding(dp(16),dp(10),dp(16),dp(10))
-            content.addView(item,lp(-1,dp(46)).apply { bottomMargin=dp(8) })
+            optionsHost.addView(item,lp(-1,dp(46)).apply { bottomMargin=dp(8) })
         }
+        // 八档倍速放入滚动区，避免小屏或大字号下末尾选项被裁切。
+        content.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled=false
+            addView(optionsHost)
+        },lp(-1,-2))
         items.forEachIndexed { index,view ->
             view.nextFocusUpId=items.getOrNull(index-1)?.id ?: view.id
             view.nextFocusDownId=items.getOrNull(index+1)?.id ?: view.id
@@ -6396,7 +6402,8 @@ class MainActivity: Activity() {
         // 播放中靠左小窗：只是换个倍速，没必要居中盖住大半个画面；
         // 设置页没有播放画面要护，全局默认值是正式决定，居中更像「对话框」
         TvDialog.styleWindow(this,dialog,maxWidthDp=380,
-            gravity=if(inPlayer) Gravity.START else Gravity.CENTER,marginDp=48)
+            gravity=if(inPlayer) Gravity.START else Gravity.CENTER,marginDp=48,
+            capPx=(resources.displayMetrics.heightPixels*0.85f).toInt())
         speedDialog=dialog
         dialog.setOnDismissListener {
             speedDialog=null
