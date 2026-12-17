@@ -63,9 +63,12 @@ class PhonePlayer(
     /** 视频区：PlayerView 与弹幕层放在这里。 */
     private var videoHost: FrameLayout? = null
     private var playerView: View? = null
+    private var videoContentFrame: View? = null
     private var videoAspectRatio = 0f
-    private var episodeSheetTopOnScreen: Int? = null
+    private var episodeSheetEdgeOnScreen: Int? = null
+    private var episodeSheetIsDrawer = false
     private var episodeSheetProgress = 0f
+    private val episodeSheetPageLocation = IntArray(2)
     private var episodePreviewOrigin: RectF? = null
     private var previewDocked = false
     /** 顶部栏 + 底部面板。轻点画面切换显隐，隐藏后即沉浸式观看。 */
@@ -130,6 +133,8 @@ class PhonePlayer(
 
     /** 状态栏真实高度（px）：顶部栏让位与弹幕层下移用。 */
     private var topInsetPx = 0
+    private var bottomInsetPx = 0
+    private var landscapeSideInsetPx = 0
 
     // ---------------- 对外入口 ----------------
 
@@ -155,7 +160,7 @@ class PhonePlayer(
         host = episodePage
         val pager = PhoneEpisodePager(activity, episodePage,
             preview = { index -> buildEpisodePlaceholder(index, showInfo = true) },
-            canSwipe = { episodeSheetTopOnScreen == null && seekBar?.scrubbing != true },
+            canSwipe = { episodeSheetEdgeOnScreen == null && seekBar?.scrubbing != true },
             onSelect = { index -> activity.skipEpisodePhone(index - activity.phoneEpisodeIndex) },
         )
         episodePager = pager
@@ -223,8 +228,10 @@ class PhonePlayer(
         // 回调会多次派发（旋转 / 栏显隐），统一用「基础值 + inset」的幂等写法。
         PhoneInsets.listen(page) { topInset, bottomInset, _ ->
             topInsetPx = topInset
+            bottomInsetPx = bottomInset
             if (fullscreen) {
                 val side = PhoneInsets.sideIndicator
+                landscapeSideInsetPx = side
                 topBar?.setPadding(dp(4) + side, dp(8), dp(6) + side, dp(16))
                 bottom?.setPadding(side, dp(24), side, dp(8) + bottomInset)
             } else {
@@ -248,7 +255,10 @@ class PhonePlayer(
         playerView = view
         videoHost?.addView(view, 0, FrameLayout.LayoutParams(-1, -1))
         val frame = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: view
-        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePortraitFullscreenButton() }
+        videoContentFrame = frame
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (episodeSheetIsDrawer) applyEpisodeSheetTransform() else updatePortraitFullscreenButton()
+        }
         updateVideoLayout()
     }
 
@@ -260,12 +270,23 @@ class PhonePlayer(
     /** 只有竖屏页面中的横向视频需要在选集面板上方预留播放区域。 */
     fun episodePreviewAspectRatio(): Float? = videoAspectRatio.takeIf { !fullscreen && it > 1f }
 
-    fun setEpisodeSheetTop(topOnScreen: Int?) {
-        if (topOnScreen == null || episodeSheetTopOnScreen == null) {
+    /** 竖屏传底部面板的上沿，横屏传右侧面板的左沿；坐标均为动画结束后的屏幕位置。 */
+    fun setEpisodeSheetEdge(edgeOnScreen: Int?, drawer: Boolean) {
+        val wasDrawer = episodeSheetIsDrawer
+        if (edgeOnScreen == null || episodeSheetEdgeOnScreen == null) {
             episodePreviewOrigin = null
             episodeSheetProgress = 0f
         }
-        episodeSheetTopOnScreen = topOnScreen
+        episodeSheetEdgeOnScreen = edgeOnScreen
+        episodeSheetIsDrawer = drawer && edgeOnScreen != null
+        if (wasDrawer != episodeSheetIsDrawer) {
+            controls?.animate()?.cancel()
+            topBar?.animate()?.cancel()
+            if (wasDrawer) {
+                updateEpisodeDrawerControls(controls)
+                updateEpisodeDrawerControls(topBar)
+            }
+        }
         updateVideoLayout()
     }
 
@@ -277,8 +298,7 @@ class PhonePlayer(
     /** 画面在页面中的实际位置，包含留黑边后的尺寸与播放器位移。 */
     private fun videoBoundsOnPage(): RectF? {
         val page = host ?: return null
-        val view = playerView ?: return null
-        val frame = view.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame) ?: view
+        val frame = videoContentFrame ?: return null
         if (frame.width <= 0 || frame.height <= 0) return null
         val pageLocation = IntArray(2)
         val frameLocation = IntArray(2)
@@ -337,6 +357,11 @@ class PhonePlayer(
         // 新视口完成布局后再应用位移，避免首帧仍按旧的整屏尺寸绘制造成跳动。
         if (video.width != targetWidth || video.height != targetHeight || video.top != params.topMargin) return
         playerView?.translationY = if (!previewDocked && episodePreviewAspectRatio() != null) -dp(25).toFloat() else 0f
+        val sheetEdge = episodeSheetEdgeOnScreen
+        if (episodeSheetIsDrawer && sheetEdge != null) {
+            applyEpisodeDrawerTransform(page, video, sheetEdge)
+            return
+        }
         val origin = episodePreviewOrigin
         if (previewDocked && origin != null && params.width > 0 && params.height > 0) {
             val remaining = 1f - episodeSheetProgress
@@ -357,11 +382,48 @@ class PhonePlayer(
         updatePortraitFullscreenButton()
     }
 
+    /** 根据已排版的视频画幅计算左侧落点，只改视图变换，不重新测量或重挂播放输出。 */
+    private fun applyEpisodeDrawerTransform(page: FrameLayout, video: FrameLayout, drawerLeftOnScreen: Int) {
+        if (video.width <= 0 || video.height <= 0) return
+        page.getLocationOnScreen(episodeSheetPageLocation)
+        val gap = dp(12)
+        val left = landscapeSideInsetPx + gap
+        val right = drawerLeftOnScreen - episodeSheetPageLocation[0] - gap
+        val top = topInsetPx + gap
+        val bottom = video.height - bottomInsetPx - gap
+        // 内容帧按当前画面模式居中，裁切模式下不把视口外的画面算进缩放范围。
+        val frame = videoContentFrame
+        val contentWidth = frame?.width?.takeIf { it > 0 }?.coerceAtMost(video.width) ?: video.width
+        val contentHeight = frame?.height?.takeIf { it > 0 }?.coerceAtMost(video.height) ?: video.height
+        val targetScale = minOf(1f, (right - left).coerceAtLeast(1).toFloat() / contentWidth,
+            (bottom - top).coerceAtLeast(1).toFloat() / contentHeight)
+        val progress = episodeSheetProgress
+        val scale = 1f + (targetScale - 1f) * progress
+        video.pivotX = video.width / 2f
+        video.pivotY = video.height / 2f
+        video.scaleX = scale
+        video.scaleY = scale
+        video.translationX = ((left + right) / 2f - video.pivotX) * progress
+        video.translationY = ((top + bottom) / 2f - video.pivotY) * progress
+        updateEpisodeDrawerControls(controls)
+        updateEpisodeDrawerControls(topBar)
+    }
+
+    private fun updateEpisodeDrawerControls(layer: View?) {
+        if (layer == null) return
+        layer.alpha = if (uiHidden) 0f else 1f - episodeSheetProgress
+        layer.visibility = when {
+            uiHidden -> View.GONE
+            episodeSheetProgress == 1f -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
+    }
+
     /** 横向视频的全屏入口贴着实际画面下沿，竖向视频与选集预览不显示。 */
     private fun updatePortraitFullscreenButton() {
         val button = portraitFullscreenButton ?: return
         val bounds = videoBoundsOnPage()
-        if (fullscreen || videoAspectRatio <= 1f || episodeSheetTopOnScreen != null || bounds == null) {
+        if (fullscreen || videoAspectRatio <= 1f || episodeSheetEdgeOnScreen != null || bounds == null) {
             button.visibility = View.GONE
             return
         }
@@ -377,7 +439,7 @@ class PhonePlayer(
     private fun updateVideoLayout() {
         val page = host ?: return
         val video = videoHost ?: return
-        val sheetTop = episodeSheetTopOnScreen
+        val sheetTop = if (episodeSheetIsDrawer) null else episodeSheetEdgeOnScreen
         var docked = false
         val params = if (sheetTop != null && episodePreviewAspectRatio() != null && page.width > 0 && page.height > 0) {
             val location = IntArray(2)
@@ -584,7 +646,7 @@ class PhonePlayer(
     /** 只有横屏全屏的可见控件参与自动收起，竖屏与长按倍速仍走原有显隐。 */
     internal fun canAutoHideControls(): Boolean = fullscreen && controls != null && !uiHidden &&
         !longPressFingerDown && !longPressSpeedActive && !longPressLocked &&
-        seekBar?.scrubbing != true && episodeSheetTopOnScreen == null
+        seekBar?.scrubbing != true && episodeSheetEdgeOnScreen == null
 
     internal fun hideControlsForInactivity() {
         if (canAutoHideControls()) setUiHidden(true)
@@ -1241,10 +1303,10 @@ class PhonePlayer(
         episodePager?.release(); episodePager = null
         controls?.animate()?.cancel(); topBar?.animate()?.cancel()
         episodePlaceholder = null; displayedEpisodeId = null
-        host = null; videoHost = null; playerView = null; controls = null
-        videoAspectRatio = 0f; episodeSheetTopOnScreen = null; previewDocked = false
-        episodeSheetProgress = 0f; episodePreviewOrigin = null
-        topInsetPx = 0
+        host = null; videoHost = null; playerView = null; videoContentFrame = null; controls = null
+        videoAspectRatio = 0f; episodeSheetEdgeOnScreen = null; previewDocked = false
+        episodeSheetIsDrawer = false; episodeSheetProgress = 0f; episodePreviewOrigin = null
+        topInsetPx = 0; bottomInsetPx = 0; landscapeSideInsetPx = 0
         topBar = null; bottom = null; titleText = null; speedLabel = null; currentTimeClock = null
         seriesTitleText = null; introText = null; introToggle = null; episodePickerText = null
         playPauseButton = null; timeText = null; fsEpisodeButton = null

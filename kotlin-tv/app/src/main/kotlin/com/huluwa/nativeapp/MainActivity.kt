@@ -8224,20 +8224,21 @@ class MainActivity: Activity() {
     fun skipEpisodePhone(direction: Int): Boolean = skipEpisode(direction).also { if(!it) PhoneUi.toast(this,"没有更多集数") }
     fun showPhoneEpisodePicker() { if(detail!=null) showEpisodePanel(pickerAnchor) }
 
-    /** 手机横竖屏选集：先浏览所选季，确认分集后才切换播放。 */
+    /** 手机横屏用右侧选集，竖屏沿用底部弹层；确认分集后才切换播放。 */
     private fun showPhoneEpisodeSheet(data: Detail) {
         phoneEpisodeSheet?.dismiss()
         val playerUi=phonePlayer
         val initial=if(offlineOnly) data else withCachedSeasons(data)
+        val drawer=phoneFullscreenPlayback && resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
         var sheet: PhoneEpisodeSheet?=null
-        sheet=PhoneEpisodeSheet(this,initial,episodeIndex,landscape=phoneFullscreenPlayback,autoNext=library.autoNext,
+        sheet=PhoneEpisodeSheet(this,initial,episodeIndex,landscape=drawer,autoNext=library.autoNext,
             loadSeason=::loadPhoneEpisodeSeason,onSelect=::playPhoneEpisodeSelection,onDismiss={
                 if(phoneEpisodeSheet===sheet) {
                     phoneEpisodeSheet=null
-                    playerUi?.setEpisodeSheetTop(null)
+                    playerUi?.setEpisodeSheetEdge(null,drawer)
                 }
-            },previewAspectRatio=playerUi?.episodePreviewAspectRatio(),onPanelTopChanged={ top ->
-                if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetTop(top)
+            },previewAspectRatio=playerUi?.episodePreviewAspectRatio(),onPanelEdgeChanged={ edge ->
+                if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetEdge(edge,drawer)
             },onAnimationProgress={ progress ->
                 if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetProgress(progress)
             },availableEpisodes=if(offlineOnly) data.episodes.indices.filter { offlineDownloads.lookup(data.episodes[it])!=null }.toSet() else null)

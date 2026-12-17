@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -25,6 +26,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.hongguotv.core.Detail
@@ -32,9 +35,8 @@ import com.hongguotv.core.SeasonSnapshot
 import com.hongguotv.core.Series
 import com.hongguotv.core.seasonLabels
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
-/** 手机横竖屏共用的底部选集弹层；浏览季与实际播放季相互独立。 */
+/** 手机选集：竖屏从底部展开，横屏全屏从右侧滑入；两者共用分季与点播。 */
 class PhoneEpisodeSheet(
     private val activity: Activity,
     data: Detail,
@@ -45,7 +47,7 @@ class PhoneEpisodeSheet(
     private val onSelect: (Detail, Int) -> Unit,
     private val onDismiss: () -> Unit,
     private var previewAspectRatio: Float? = null,
-    private val onPanelTopChanged: (Int) -> Unit = {},
+    private val onPanelEdgeChanged: (Int) -> Unit = {},
     private val onAnimationProgress: (Float) -> Unit = {},
     private val availableEpisodes: Set<Int>? = null,
 ) {
@@ -107,12 +109,24 @@ class PhoneEpisodeSheet(
             setWindowAnimations(0)
             WindowCompat.setDecorFitsSystemWindows(this, false)
             decorView.setPadding(0, 0, 0, 0)
+            if (landscape && Build.VERSION.SDK_INT >= 28) {
+                attributes = attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
             // 背景只由内容遮罩控制，避免系统调暗与自绘遮罩叠加。
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0f)
         }
         dialog.show()
-        dialog.window?.setLayout(-1, -1)
+        dialog.window?.apply {
+            setLayout(-1, -1)
+            if (landscape) {
+                val controller = WindowCompat.getInsetsController(this, decorView)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         // 面板登记到统一弹窗栈，播放控制条据此判断弹窗状态
         TvDialog.register(dialog)
     }
@@ -170,7 +184,10 @@ class PhoneEpisodeSheet(
 
     private fun applyMotion(progress: Float) {
         motionProgress = progress.coerceIn(0f, 1f)
-        panel?.let { it.translationY = it.height * (1f - motionProgress) }
+        panel?.let {
+            if (landscape) it.translationX = it.width * (1f - motionProgress)
+            else it.translationY = it.height * (1f - motionProgress)
+        }
         backdrop?.alpha = motionProgress
         // 弹框和视频使用同一个动画进度，避免先后启动产生错位。
         onAnimationProgress(motionProgress)
@@ -185,7 +202,7 @@ class PhoneEpisodeSheet(
 
     // 预览视频保持原亮度；普通选集只保留轻量遮罩。
     private fun backdropColor(): Int {
-        return if (previewAspectRatio != null) Color.TRANSPARENT else Color.argb(82, 0, 0, 0)
+        return if (landscape || previewAspectRatio != null) Color.TRANSPARENT else Color.argb(82, 0, 0, 0)
     }
 
     private fun build(): View {
@@ -201,21 +218,23 @@ class PhoneEpisodeSheet(
             background = GradientDrawable().apply {
                 setColor(0xFF171717.toInt())
                 val corner = dp(22).toFloat()
-                cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
+                cornerRadii = if (landscape) floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
+                    else floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
             }
             isClickable = true
         }
         panel = sheet
         PhoneInsets.listen(root) { topInset, bottomInset, _ ->
             sheet.topInset = topInset
-            val side = dp(18) + if (landscape) PhoneInsets.sideIndicator else 0
-            sheet.setPadding(side, dp(10), side, dp(8) + bottomInset)
+            sheet.drawerSideInset = if (landscape) PhoneInsets.sideIndicator else 0
+            val topPadding = dp(10) + if (landscape) topInset else 0
+            sheet.setPadding(dp(18), topPadding, dp(18) + sheet.drawerSideInset, dp(8) + bottomInset)
             sheet.requestLayout()
         }
         sheet.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             val location = IntArray(2)
-            view.getLocationOnScreen(location)
-            onPanelTopChanged((location[1] - view.translationY).roundToInt())
+            root.getLocationOnScreen(location)
+            onPanelEdgeChanged(if (landscape) location[0] + view.left else location[1] + view.top)
             applyMotion(motionProgress)
             if (!entranceStarted && !closing) {
                 entranceStarted = true
@@ -251,20 +270,24 @@ class PhoneEpisodeSheet(
             addView(episodeStatus, FrameLayout.LayoutParams(-1, -2))
         }
         sheet.addView(episodeBody, PhoneUi.lp())
-        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(sheet, if (landscape) FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT)
+            else FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         updatePlayback(playingDetail, playingIndex)
         return root
     }
 
     private fun buildHeader(): View {
+        val heading = text("选集", 20f).apply { setTypeface(null, Typeface.BOLD) }
         val titleRow = PhoneUi.row(activity)
-        titleRow.addView(text("选集", 20f).apply { setTypeface(null, Typeface.BOLD) }, PhoneUi.lp(-2))
+        if (!landscape) titleRow.addView(heading, PhoneUi.lp(-2))
         seriesTitle = text("", 15f, 0xFFD8D2D5.toInt()).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        titleRow.addView(seriesTitle, LinearLayout.LayoutParams(-2, -2, 1f).apply { marginStart = dp(8) })
-        if (landscape) titleRow.addView(overview, PhoneUi.lp(-2).apply { marginStart = dp(12) })
+        titleRow.addView(seriesTitle, LinearLayout.LayoutParams(-2, -2, 1f).apply {
+            if (!landscape) marginStart = dp(8)
+        })
+        if (landscape) titleRow.addView(overview, PhoneUi.lp(-2).apply { marginStart = dp(8) })
         playingLabel = text("", 12f, muted).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -272,14 +295,18 @@ class PhoneEpisodeSheet(
                 activity.getDrawable(R.drawable.ic_episode_playing)?.mutate()?.apply { setTint(seasonAccent) },
                 null, null, null)
             compoundDrawablePadding = dp(6)
+            if (landscape) {
+                background = TvStyle.shape(activity, 0xFF222020.toInt(), radius = 6)
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+            }
         }
         val titles = PhoneUi.column(activity).apply {
             addView(titleRow, PhoneUi.lp(-2))
             addView(playingLabel, PhoneUi.lp(-2).apply { topMargin = dp(5) })
         }
-        return FrameLayout(activity).apply {
-            addView(titles, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                marginEnd = dp(48)
+        val header = FrameLayout(activity).apply {
+            addView(if (landscape) heading else titles, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                if (!landscape) marginEnd = dp(48)
             })
             addView(text("✕", 17f).apply {
                 gravity = Gravity.CENTER
@@ -287,6 +314,11 @@ class PhoneEpisodeSheet(
                 background = InsetDrawable(TvStyle.shape(activity, 0xFF252525.toInt(), radius = 16), dp(6))
                 setOnClickListener { requestDismiss() }
             }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+        if (!landscape) return header
+        return PhoneUi.column(activity).apply {
+            addView(header, PhoneUi.lp())
+            addView(titles, PhoneUi.lp())
         }
     }
 
@@ -365,10 +397,11 @@ class PhoneEpisodeSheet(
     private fun renderEpisodes(locate: Boolean) {
         val data = browsedDetail()
         val season = seasons.first { it.id == browsedSeasonId }
-        seriesTitle.text = "· ${season.title}"
+        seriesTitle.text = if (landscape) season.title else "· ${season.title}"
         val count = data?.episodes?.size ?: 0
         val loading = browsedSeasonId in loadingSeasons
-        overview.text = "共${count}集" + if (autoNext) " · 自动连播" else ""
+        val episodeCount = if (landscape) "· 共${count}集" else "共${count}集"
+        overview.text = episodeCount + if (autoNext) " · 自动连播" else ""
         overview.visibility = if (count > 0) View.VISIBLE else View.GONE
         episodeStatus.text = when {
             loading -> "正在加载分集…"
@@ -391,19 +424,26 @@ class PhoneEpisodeSheet(
 
     private inner class SheetPanel : LinearLayout(activity) {
         var topInset = 0
+        var drawerSideInset = 0
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (landscape) {
+                val windowWidth = MeasureSpec.getSize(widthMeasureSpec)
+                // 常用尺寸约占三分之一，宽而不撑满；窄屏也至少保留一半以上给视频。
+                val drawerWidth = ((windowWidth / 3).coerceIn(dp(248), dp(328)) + drawerSideInset)
+                    .coerceAtMost((windowWidth * .45f).toInt())
+                super.onMeasure(MeasureSpec.makeMeasureSpec(drawerWidth, MeasureSpec.EXACTLY), heightMeasureSpec)
+                return
+            }
             val availableHeight = MeasureSpec.getSize(heightMeasureSpec)
-            val heightFraction = if (landscape) .75f else .7f
-            val maxHeight = (availableHeight * heightFraction).toInt().coerceAtLeast(1)
+            val maxHeight = (availableHeight * .7f).toInt().coerceAtLeast(1)
             val ratio = previewAspectRatio
-            val height = if (!landscape && ratio != null) {
+            val height = if (ratio != null) {
                 val previewHeight = (MeasureSpec.getSize(widthMeasureSpec) / ratio).toInt()
                 val minHeight = (dp(if (seasons.size > 1) 244 else 200) + paddingBottom).coerceAtMost(maxHeight)
                 (availableHeight - topInset - dp(16) - previewHeight).coerceIn(minHeight, maxHeight)
             } else maxHeight
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height,
-                if (landscape) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST))
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
         }
     }
 
@@ -506,7 +546,7 @@ class PhoneEpisodeSheet(
 
     private companion object {
         const val PORTRAIT_COLUMNS = 5
-        const val LANDSCAPE_CELL_WIDTH = 60
+        const val LANDSCAPE_CELL_WIDTH = 54
         const val CELL_HEIGHT = 46
         const val CELL_GAP = 8
     }
