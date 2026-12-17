@@ -7,46 +7,74 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Space
 import android.widget.TextView
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.WindowCompat
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.hongguotv.core.Detail
+import com.hongguotv.core.SeasonSnapshot
+import com.hongguotv.core.Series
+import com.hongguotv.core.seasonLabels
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * 手机竖屏选集弹层，对齐第三方参考实现的 HongguoEpisodeSheet：
- *
- *  - 从底部升起的深色圆角面板（#171717，顶部两角 22dp），背后是半透明遮罩，点遮罩关闭
- *  - 每行 5 个数字方块，当前集用红果红 #E44B40 高亮，其余深灰 #292929
- *  - 打开时自动滚到当前集所在行（上方留两行上下文）
- *
- * 只负责展示与选择，选中后回调 MainActivity 走原有的 playEpisode，不碰播放内核。
- */
+/** 手机横竖屏共用的底部选集弹层；浏览季与实际播放季相互独立。 */
 class PhoneEpisodeSheet(
     private val activity: Activity,
-    private val data: Detail,
-    private val current: Int,
-    private val onSelect: (Int) -> Unit,
+    data: Detail,
+    current: Int,
+    private val landscape: Boolean,
+    private val autoNext: Boolean,
+    private val loadSeason: (Series, (Detail?) -> Unit) -> Unit,
+    private val onSelect: (Detail, Int) -> Unit,
     private val onDismiss: () -> Unit,
     private var previewAspectRatio: Float? = null,
     private val onPanelTopChanged: (Int) -> Unit = {},
     private val onAnimationProgress: (Float) -> Unit = {},
     private val availableEpisodes: Set<Int>? = null,
 ) {
-    private fun dp(v: Int) = PhoneUi.dp(activity, v)
-    private fun text(v: String, size: Float, color: Int = Color.WHITE) = PhoneUi.text(activity, v, size, color)
+    private data class Selection(val detail: Detail, val index: Int)
+
+    private var playingDetail = data
+    private var playingIndex = current
+    private var browsedSeasonId = data.series.id
+    private var seasons = emptyList<Series>()
+    private var labels = emptyMap<String, String>()
+    private val seasonDetails = mutableMapOf<String, Detail>()
+    private val loadingSeasons = mutableSetOf<String>()
+    private lateinit var seriesTitle: TextView
+    private lateinit var playingLabel: TextView
+    private lateinit var overview: TextView
+    private lateinit var seasonScroll: HorizontalScrollView
+    private lateinit var seasonStrip: SeasonButtonStrip
+    private lateinit var episodeStatus: TextView
+    private lateinit var episodeGrid: EpisodeGrid
+    private val muted = Color.rgb(178, 170, 176)
+    private val seasonAccent = Color.rgb(255, 145, 135)
+
+    private fun dp(v: Int): Int {
+        return PhoneUi.dp(activity, v)
+    }
+
+    private fun text(v: String, size: Float, color: Int = Color.WHITE): TextView {
+        return PhoneUi.text(activity, v, size, color)
+    }
 
     private val dialog = object : Dialog(activity) {
         override fun dismiss() = requestDismiss()
@@ -59,18 +87,19 @@ class PhoneEpisodeSheet(
     private var motionProgress = 0f
     private var entranceStarted = false
     private var closing = false
-    private var pendingSelection: Int? = null
+    private var pendingSelection: Selection? = null
 
     fun show() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setOnDismissListener {
+            closing = true
             cancelMotion()
             val selected = pendingSelection
             pendingSelection = null
             content = null; panel = null; backdrop = null
             onDismiss()
             // 先完成收起和位置恢复，再切集，避免重建播放器打断动画。
-            if (selected != null) onSelect(selected)
+            if (selected != null) onSelect(selected.detail, selected.index)
         }
         dialog.setContentView(build())
         dialog.window?.apply {
@@ -97,7 +126,7 @@ class PhoneEpisodeSheet(
         if (dialog.isShowing) dialog.dismissImmediately()
     }
 
-    private fun requestDismiss(selection: Int? = null) {
+    private fun requestDismiss(selection: Selection? = null) {
         if (!dialog.isShowing || closing) return
         if (activity.isFinishing || activity.isDestroyed) { dismiss(); return }
         closing = true
@@ -155,53 +184,37 @@ class PhoneEpisodeSheet(
     }
 
     // 预览视频保持原亮度；普通选集只保留轻量遮罩。
-    private fun backdropColor(): Int = if (previewAspectRatio != null) Color.TRANSPARENT else Color.argb(82, 0, 0, 0)
+    private fun backdropColor(): Int {
+        return if (previewAspectRatio != null) Color.TRANSPARENT else Color.argb(82, 0, 0, 0)
+    }
 
     private fun build(): View {
-        // 点击面板外关闭；横向视频预览区不覆盖深色遮罩。
-        val root = FrameLayout(activity).apply {
-            isClickable = true
-            setOnClickListener { requestDismiss() }
-        }
+        val root = FrameLayout(activity).apply { setOnClickListener { requestDismiss() } }
         backdrop = View(activity).apply {
             setBackgroundColor(backdropColor())
             alpha = 0f
         }
         root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         content = root
-        var topInsetPx = 0
-        val panel = object : LinearLayout(activity) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val availableHeight = MeasureSpec.getSize(heightMeasureSpec)
-                val maxHeight = (availableHeight * .7f).toInt().coerceAtLeast(1)
-                val ratio = previewAspectRatio
-                val cap = if (ratio != null) {
-                    val previewHeight = (MeasureSpec.getSize(widthMeasureSpec) / ratio).toInt()
-                    // 优先预留完整宽度的视频，小屏幕至少留下标题和两行选集空间。
-                    val minHeight = (dp(200) + paddingBottom).coerceAtMost(maxHeight)
-                    (availableHeight - topInsetPx - dp(16) - previewHeight).coerceIn(minHeight, maxHeight)
-                } else maxHeight
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST))
-            }
-        }.apply {
+        val sheet = SheetPanel().apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.rgb(0x17, 0x17, 0x17))
-                cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
+                setColor(0xFF171717.toInt())
+                val corner = dp(22).toFloat()
+                cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
             }
-            setOnClickListener { }
+            isClickable = true
         }
-
-        this.panel = panel
+        panel = sheet
         PhoneInsets.listen(root) { topInset, bottomInset, _ ->
-            topInsetPx = topInset
-            panel.setPadding(0, 0, 0, bottomInset)
-            panel.requestLayout()
+            sheet.topInset = topInset
+            val side = dp(18) + if (landscape) PhoneInsets.sideIndicator else 0
+            sheet.setPadding(side, dp(10), side, dp(8) + bottomInset)
+            sheet.requestLayout()
         }
-        panel.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        sheet.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             val location = IntArray(2)
             view.getLocationOnScreen(location)
-            // 回传最终停靠位置，排除面板当前的动画位移。
             onPanelTopChanged((location[1] - view.translationY).roundToInt())
             applyMotion(motionProgress)
             if (!entranceStarted && !closing) {
@@ -210,63 +223,291 @@ class PhoneEpisodeSheet(
             }
         }
 
-        // 标题行：剧名 + 「共N集 · 自动连播」+ 关闭
-        val head = PhoneUi.row(activity).apply { setPadding(dp(20), dp(14), dp(8), 0) }
-        val titles = PhoneUi.column(activity)
-        titles.addView(text(data.series.title, 16f).apply {
-            setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(-1, -2))
-        titles.addView(text("共${data.episodes.size}集 · 自动连播", 12f, Color.argb(153, 255, 255, 255)), LinearLayout.LayoutParams(-1, -2))
-        head.addView(titles, LinearLayout.LayoutParams(0, -2).apply { weight = 1f })
-        head.addView(text("✕", 18f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setOnClickListener { requestDismiss() }
-        }, LinearLayout.LayoutParams(-2, -2))
-        panel.addView(head, LinearLayout.LayoutParams(-1, -2))
+        overview = text("", 12f, muted).apply { maxLines = 1 }
+        sheet.addView(buildHeader(), PhoneUi.lp())
 
-        // 数字宫格：每行 5 个，打开时滚到当前集所在行。
-        // 面板先为视频预留高度，剩余空间由列表滚动；集数少时按内容收缩。
-        val scroll = ScrollView(activity).apply { isVerticalScrollBarEnabled = false }
-        val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(20)) }
-        scroll.addView(grid, LinearLayout.LayoutParams(-1, -2))
-        val columns = 5
-        val rows = data.episodes.indices.toList().chunked(columns)
-        var currentRow = 0
-        rows.forEachIndexed { rowIndex, indexes ->
-            if (current in indexes) currentRow = rowIndex
-            val line = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            indexes.forEach { index ->
-                line.addView(cell(index), LinearLayout.LayoutParams(0, dp(52)).apply {
-                    weight = 1f; rightMargin = dp(10)
-                })
-            }
-            repeat(columns - indexes.size) { line.addView(Space(activity), LinearLayout.LayoutParams(0, dp(52)).apply { weight = 1f; rightMargin = dp(10) }) }
-            grid.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        val seasonLine = PhoneUi.row(activity)
+        seasonScroll = HorizontalScrollView(activity).apply {
+            visibility = View.GONE
+            isHorizontalScrollBarEnabled = false
+            addView(seasonLine, FrameLayout.LayoutParams(-2, -1))
         }
-        panel.addView(scroll, LinearLayout.LayoutParams(-1, -2))
-        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        // 打开时把当前集所在行滚到可见区中部（上方留两行上下文）
-        val rowPitch = dp(62)
-        scroll.post { scroll.scrollTo(0, ((currentRow - 2).coerceAtLeast(0)) * rowPitch) }
+        seasonStrip = SeasonButtonStrip(seasonScroll, seasonLine, ::seasonButton)
+        sheet.addView(seasonScroll, PhoneUi.lp(-1, dp(40)).apply { topMargin = dp(8) })
+        sheet.addView(View(activity).apply { setBackgroundColor(0xFF302E30.toInt()) },
+            PhoneUi.lp(-1, dp(1)).apply { topMargin = dp(9) })
+        val episodeHeader = PhoneUi.row(activity)
+        episodeHeader.addView(text("剧集", 13f), LinearLayout.LayoutParams(0, -2, 1f))
+        if (!landscape) episodeHeader.addView(overview, PhoneUi.lp(-2))
+        sheet.addView(episodeHeader, PhoneUi.lp(-1, dp(28)))
+
+        episodeGrid = EpisodeGrid()
+        episodeStatus = text("", 13f, muted).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { seasons.firstOrNull { it.id == browsedSeasonId }?.let(::browseSeason) }
+        }
+        val episodeBody = FrameLayout(activity).apply {
+            addView(episodeGrid, FrameLayout.LayoutParams(-1, -2))
+            addView(episodeStatus, FrameLayout.LayoutParams(-1, -2))
+        }
+        sheet.addView(episodeBody, PhoneUi.lp())
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        updatePlayback(playingDetail, playingIndex)
         return root
     }
 
-    /** 单个数字方块：当前集红底白字，其余深灰底。 */
-    private fun cell(index: Int): TextView {
-        val selected = index == current
-        return text("${index + 1}", 16f, if (selected) Color.WHITE else Color.argb(224, 255, 255, 255)).apply {
+    private fun buildHeader(): View {
+        val titleRow = PhoneUi.row(activity)
+        titleRow.addView(text("选集", 20f).apply { setTypeface(null, Typeface.BOLD) }, PhoneUi.lp(-2))
+        seriesTitle = text("", 15f, 0xFFD8D2D5.toInt()).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleRow.addView(seriesTitle, LinearLayout.LayoutParams(-2, -2, 1f).apply { marginStart = dp(8) })
+        if (landscape) titleRow.addView(overview, PhoneUi.lp(-2).apply { marginStart = dp(12) })
+        playingLabel = text("", 12f, muted).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setCompoundDrawablesRelativeWithIntrinsicBounds(
+                activity.getDrawable(R.drawable.ic_episode_playing)?.mutate()?.apply { setTint(seasonAccent) },
+                null, null, null)
+            compoundDrawablePadding = dp(6)
+        }
+        val titles = PhoneUi.column(activity).apply {
+            addView(titleRow, PhoneUi.lp(-2))
+            addView(playingLabel, PhoneUi.lp(-2).apply { topMargin = dp(5) })
+        }
+        return FrameLayout(activity).apply {
+            addView(titles, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginEnd = dp(48)
+            })
+            addView(text("✕", 17f).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "关闭选集"
+                background = InsetDrawable(TvStyle.shape(activity, 0xFF252525.toInt(), radius = 16), dp(6))
+                setOnClickListener { requestDismiss() }
+            }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+    }
+
+    /** 分季回填及自动切集只刷新在播信息，不替用户切换正在浏览的季。 */
+    fun updatePlayback(data: Detail, index: Int) {
+        if (closing) return
+        playingDetail = data
+        playingIndex = index
+        var locate = seasons.isEmpty()
+        val rows = if (availableEpisodes != null) listOf(data.series) else SeasonSnapshot.ordered(listOf(data.series) + data.sameName)
+        if (rows != seasons) {
+            seasons = rows
+            labels = seasonLabels(rows)
+            if (rows.none { it.id == browsedSeasonId }) {
+                browsedSeasonId = data.series.id
+                locate = true
+            }
+            renderSeasonTabs()
+        }
+        val seasonLabel = if (seasons.size > 1) "${labels.getValue(data.series.id)} · " else ""
+        playingLabel.text = "正在播放  ${seasonLabel}第${index + 1}集"
+        renderEpisodes(locate)
+    }
+
+    private fun seasonButton(season: Series): TextView {
+        return text("", 14f).apply {
+            tag = season.id
+            layoutParams = PhoneUi.lp(-2, -1).apply { marginEnd = dp(8) }
             gravity = Gravity.CENTER
-            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            background = TvStyle.shape(activity, if (selected) Color.rgb(0xE4, 0x4B, 0x40) else Color.rgb(0x29, 0x29, 0x29), radius = 10)
-            val available = availableEpisodes?.contains(index) != false
-            isEnabled = available
-            alpha = if (available) 1f else .3f
-            contentDescription = "第 ${index + 1} 集" + if (!available) "，尚未缓存" else if (selected) "，当前播放" else ""
-            setOnClickListener {
-                requestDismiss(if (index == current) null else index)
+            minWidth = dp(74)
+            maxWidth = dp(156)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(14), 0, dp(14), 0)
+            setOnClickListener { seasons.firstOrNull { it.id == tag }?.let(::browseSeason) }
+        }
+    }
+
+    private fun renderSeasonTabs() {
+        val wasVisible = seasonScroll.visibility == View.VISIBLE
+        seasonScroll.visibility = if (seasons.size > 1) View.VISIBLE else View.GONE
+        if (seasons.size <= 1) return
+        val buttons = seasonStrip.update(seasons, browsedSeasonId) { button, season ->
+            val selected = season.id == browsedSeasonId
+            button.text = labels.getValue(season.id)
+            button.isSelected = selected
+            button.setTextColor(if (selected) seasonAccent else 0xFFD8D2D5.toInt())
+            button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            button.background = if (selected) TvStyle.shape(activity, 0xFF392625.toInt(), 0xFF80504A.toInt(), radius = 9)
+                else TvStyle.shape(activity, 0xFF242324.toInt(), radius = 9)
+        }
+        if (!wasVisible) OneShotPreDrawListener.add(seasonScroll) {
+            buttons.firstOrNull { it.isSelected }?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height), true) }
+        }
+    }
+
+    private fun browseSeason(season: Series) {
+        if (closing) return
+        browsedSeasonId = season.id
+        renderSeasonTabs()
+        val shouldLoad = season.id != playingDetail.series.id && season.id !in seasonDetails && loadingSeasons.add(season.id)
+        renderEpisodes(locate = true)
+        if (shouldLoad) loadSeason(season) { loaded ->
+            if (!closing) {
+                loadingSeasons.remove(season.id)
+                if (loaded != null) seasonDetails[season.id] = loaded
+                if (browsedSeasonId == season.id) renderEpisodes(locate = true)
             }
         }
+    }
+
+    private fun browsedDetail(): Detail? {
+        return if (browsedSeasonId == playingDetail.series.id) playingDetail else seasonDetails[browsedSeasonId]
+    }
+
+    private fun renderEpisodes(locate: Boolean) {
+        val data = browsedDetail()
+        val season = seasons.first { it.id == browsedSeasonId }
+        seriesTitle.text = "· ${season.title}"
+        val count = data?.episodes?.size ?: 0
+        val loading = browsedSeasonId in loadingSeasons
+        overview.text = "共${count}集" + if (autoNext) " · 自动连播" else ""
+        overview.visibility = if (count > 0) View.VISIBLE else View.GONE
+        episodeStatus.text = when {
+            loading -> "正在加载分集…"
+            data == null -> "分集加载失败，点此重试"
+            data.series.upcoming -> "待上线"
+            else -> "暂无剧集"
+        }
+        episodeStatus.isClickable = data == null && !loading
+        episodeStatus.minHeight = maxOf(dp(64), episodeGrid.height)
+        episodeStatus.visibility = if (count == 0) View.VISIBLE else View.GONE
+        episodeGrid.visibility = if (count > 0) View.VISIBLE else View.GONE
+        episodeGrid.showEpisodes(count, if (data?.series?.id == playingDetail.series.id) playingIndex else -1, locate)
+    }
+
+    private fun selectEpisode(index: Int) {
+        val data = browsedDetail() ?: return
+        val alreadyPlaying = data.series.id == playingDetail.series.id && index == playingIndex
+        requestDismiss(if (alreadyPlaying) null else Selection(data, index))
+    }
+
+    private inner class SheetPanel : LinearLayout(activity) {
+        var topInset = 0
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val availableHeight = MeasureSpec.getSize(heightMeasureSpec)
+            val heightFraction = if (landscape) .75f else .7f
+            val maxHeight = (availableHeight * heightFraction).toInt().coerceAtLeast(1)
+            val ratio = previewAspectRatio
+            val height = if (!landscape && ratio != null) {
+                val previewHeight = (MeasureSpec.getSize(widthMeasureSpec) / ratio).toInt()
+                val minHeight = (dp(if (seasons.size > 1) 244 else 200) + paddingBottom).coerceAtMost(maxHeight)
+                (availableHeight - topInset - dp(16) - previewHeight).coerceIn(minHeight, maxHeight)
+            } else maxHeight
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(height,
+                if (landscape) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST))
+        }
+    }
+
+    private inner class EpisodeGrid : RecyclerView(activity) {
+        private val spans = GridLayoutManager(activity, if (landscape) 1 else PORTRAIT_COLUMNS)
+        private val cells = EpisodeCells()
+        private var locateOnMeasure = false
+
+        init {
+            layoutManager = spans
+            adapter = cells
+            itemAnimator = null
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (landscape) {
+                val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                val columns = ((width + dp(CELL_GAP)) / (dp(LANDSCAPE_CELL_WIDTH) + dp(CELL_GAP))).coerceAtLeast(1)
+                if (columns != spans.spanCount) {
+                    spans.spanCount = columns
+                    locateOnMeasure = true
+                }
+            }
+            val height = MeasureSpec.getSize(heightMeasureSpec)
+            if (locateOnMeasure && cells.count > 0 && height > 0) {
+                locateOnMeasure = false
+                // 只保留放得下的前序行，确保当前集不会被横屏或预览区挤出可见范围。
+                val precedingRows = (height / (dp(CELL_HEIGHT) + dp(CELL_GAP)) - 1).coerceIn(0, 2)
+                val anchor = (cells.playing - precedingRows * spans.spanCount).coerceAtLeast(0)
+                spans.scrollToPositionWithOffset(anchor, 0)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
+        fun showEpisodes(count: Int, playing: Int, locate: Boolean) {
+            if (cells.count != count || cells.playing != playing) {
+                cells.count = count
+                cells.playing = playing
+                cells.notifyDataSetChanged()
+            }
+            if (locate) {
+                locateOnMeasure = true
+                requestLayout()
+            }
+        }
+    }
+
+    private class EpisodeCell(view: View, val label: TextView, val icon: ImageView) : RecyclerView.ViewHolder(view)
+
+    private inner class EpisodeCells : RecyclerView.Adapter<EpisodeCell>() {
+        var count = 0
+        var playing = -1
+
+        override fun getItemCount(): Int {
+            return count
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EpisodeCell {
+            val cell = PhoneUi.row(activity).apply {
+                gravity = Gravity.CENTER
+                layoutParams = RecyclerView.LayoutParams(if (landscape) dp(LANDSCAPE_CELL_WIDTH) else -1, dp(CELL_HEIGHT)).apply {
+                    if (!landscape) {
+                        marginStart = dp(CELL_GAP / 2)
+                        marginEnd = dp(CELL_GAP / 2)
+                    }
+                    bottomMargin = dp(CELL_GAP)
+                }
+            }
+            val icon = ImageView(activity).apply {
+                setImageResource(R.drawable.ic_episode_playing)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val label = text("", 16f)
+            cell.addView(icon, PhoneUi.lp(dp(12), dp(12)).apply { marginEnd = dp(4) })
+            cell.addView(label, PhoneUi.lp(-2))
+            val holder = EpisodeCell(cell, label, icon)
+            cell.setOnClickListener {
+                val index = holder.bindingAdapterPosition
+                if (index != RecyclerView.NO_POSITION) selectEpisode(index)
+            }
+            return holder
+        }
+
+        override fun onBindViewHolder(holder: EpisodeCell, position: Int) {
+            val selected = position == playing
+            val available = availableEpisodes?.contains(position) != false
+            holder.icon.visibility = if (selected) View.VISIBLE else View.GONE
+            holder.label.text = (position + 1).toString()
+            holder.label.setTextColor(if (selected) Color.WHITE else 0xFFE5E1E2.toInt())
+            holder.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            holder.itemView.apply {
+                background = TvStyle.shape(activity, if (selected) 0xFFCC4338.toInt() else 0xFF292929.toInt(), radius = 9)
+                isEnabled = available
+                isSelected = selected
+                alpha = if (available) 1f else .3f
+                contentDescription = "第${position + 1}集" + if (!available) "，尚未缓存" else if (selected) "，当前播放" else ""
+            }
+        }
+    }
+
+    private companion object {
+        const val PORTRAIT_COLUMNS = 5
+        const val LANDSCAPE_CELL_WIDTH = 60
+        const val CELL_HEIGHT = 46
+        const val CELL_GAP = 8
     }
 }

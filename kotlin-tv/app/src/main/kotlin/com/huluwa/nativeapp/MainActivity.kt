@@ -3866,7 +3866,10 @@ class MainActivity: Activity() {
         if (offlineOnly) return
         cancelDetailExtras()
         val initial=withCachedSeasons(data)
-        if(detail?.series?.id==data.series.id) detail=initial
+        if(detail?.series?.id==data.series.id) {
+            detail=initial
+            if(initial!=data && screen=="player") phoneEpisodeSheet?.updatePlayback(initial,episodeIndex)
+        }
         if(initial!=data && screen=="detail") render(initial)
         val ticket=generation
         val scope=RequestScope(); detailExtrasScope=scope
@@ -3915,7 +3918,10 @@ class MainActivity: Activity() {
                         val current=detail ?: return@post
                         val updated=withSeasonRows(current,library.cacheSeasons(current.series,rows))
                         detail=updated
-                        if(screen=="detail" && updated!=current) render(updated)
+                        if(updated!=current) {
+                            if(screen=="detail") render(updated)
+                            else phoneEpisodeSheet?.updatePlayback(updated,episodeIndex)
+                        }
                     }
                 })
                 if(initial.episodes.isNotEmpty() || !initial.series.upcoming) return@run extras
@@ -4424,8 +4430,9 @@ class MainActivity: Activity() {
     private fun cancelSkipUnplayable() {
         skipUnplayableJob?.let { main.removeCallbacks(it) }; skipUnplayableJob=null
     }
-    private fun playEpisode(index: Int,position: Long=0,autoplay: Boolean=true,recovering: Boolean=false) {
-        val data=detail ?: return
+    private fun playEpisode(index: Int,position: Long=0,autoplay: Boolean=true,recovering: Boolean=false,seasonDetail: Detail?=null) {
+        val data=seasonDetail ?: detail ?: return
+        val switchingSeason=data.series.id!=detail?.series?.id
         if(data.episodes.isEmpty()) {
             Toast.makeText(this,"暂时没有可看的剧集",Toast.LENGTH_SHORT).show()
             return
@@ -4443,16 +4450,16 @@ class MainActivity: Activity() {
         playbackFirstFrameRendered=false; tvVideoFrameWaitStartedAt=0L
         episodeCacheParallelism=0
         episodeDiskCache?.setDownloadParallelism(0)
-        // 从详情页重新进播放器时丢弃上一轮的临时设置；自动连播保持在同一条降档链上。
-        if(screen!="player") { resetPlaybackSession(); downgradeEpisode=""; downgradeCount=0 }
+        // 进入新剧或新季时丢弃上一次的临时设置；同季连播保持在同一条降档链上。
+        if(screen!="player" || switchingSeason) { resetPlaybackSession(); downgradeEpisode=""; downgradeCount=0 }
         val reuse=screen=="player" && player!=null && playerView!=null && !recovering && !playError
         library.setWatched(data.series.id,false)
         val selectedIndex=index.coerceIn(0,data.episodes.lastIndex)
-        val restarting=screen=="player" && selectedIndex==episodeIndex
-        val retrying=recovering || playError
+        val restarting=screen=="player" && !switchingSeason && selectedIndex==episodeIndex
+        val retrying=recovering || (!switchingSeason && playError)
         val prefetched=if(!retrying) ensurePlaybackCache().peek(data.episodes[selectedIndex],effectiveQuality()) else null
         saveProgress(); library.flush(); invalidatePage(); favoriteMonitor.stop(); releaseCatalogViews()
-        stopDanmaku(preserveActive=reuse && selectedIndex==episodeIndex+1)
+        stopDanmaku(preserveActive=reuse && !switchingSeason && selectedIndex==episodeIndex+1)
         if(reuse) {
             playerListener?.let { player?.removeListener(it) }; playerListener=null
             cancelRecovery(); dropQueuedNext(); tvTools.close()
@@ -4462,7 +4469,14 @@ class MainActivity: Activity() {
             video?.let { android.util.Log.w("HongguoTV","Prefetch episode=${episodeIndex+1} ${it.stats()}") }
             video?.setPlaybackActive(false); video=null
             main.removeCallbacks(hideHud)
-        } else releasePlayer(preservePlaybackCache=true)
+        } else {
+            if(switchingSeason && phoneFullscreenPlayback) phonePlayer?.takeFullscreenState()
+            releasePlayer(preservePlaybackCache=true)
+        }
+        if(switchingSeason) {
+            // 原季进度已保存，再换详情；同一集号也要使用目标季的分集 ID。
+            detail=data; pendingDetail=data.series; detailEpisodePage=-1
+        }
         if(retrying) ensurePlaybackCache().invalidate(data.episodes[selectedIndex])
         // 播放页不展示海报，但返回详情仍要复用同一张位图；清理解绑即可，位图由内存回调统一回收。
         artwork.clearPage()
@@ -4483,7 +4497,11 @@ class MainActivity: Activity() {
         refreshCacheStrip()
         // 手机播放页切集走相邻集交接（reuse），UI 不会重建；标题与集号必须手动刷新，
         // 否则第 2 集起顶部一直停在第 1 集的编号。
-        if(phonePlayerLayout()) phonePlayer?.updateEpisode(data)
+        if(phonePlayerLayout()) {
+            phonePlayer?.updateEpisode(data)
+            if(switchingSeason) phonePlayer?.setFavorite(library.favorite(data.series.id))
+            phoneEpisodeSheet?.updatePlayback(data,episodeIndex)
+        }
         panel=false; playError=false; playbackReady=false; quality=""; pausedForLifecycle=!autoplay
         tvPauseButton?.visibility=View.GONE
         retainPlaybackWindow()
@@ -4542,7 +4560,7 @@ class MainActivity: Activity() {
                         startDanmaku()
                         maybePrefetch()
                         // 起播后再补系列信息，继续观看同样保留跨季连播。
-                        detail?.let { loadDetailExtras(it) }
+                        if(!phonePlayerLayout() || detailExtrasJob==null) detail?.let { loadDetailExtras(it) }
                     } else if(rebufferStart>0) {
                         android.util.Log.w("HongguoTV","Rebuffer end episode=${episodeIndex+1} stalledMs=${android.os.SystemClock.elapsedRealtime()-rebufferStart}")
                         rebufferStart=0
@@ -4602,7 +4620,10 @@ class MainActivity: Activity() {
                     // 自然连播沿用视频输出，Media3 不保证为每集再次发送首帧回调。
                     // 同步标题与集号时保留连续画面，避免重新盖上封面后一直等不到回调。
                     if(phonePlayerLayout()) phonePlayer?.restoreSpeedBeforeEpisodeChange()
-                    if(phonePlayerLayout()) phonePlayer?.updateEpisode(data,waitForFirstFrame=false)
+                    if(phonePlayerLayout()) {
+                        phonePlayer?.updateEpisode(data,waitForFirstFrame=false)
+                        phoneEpisodeSheet?.updatePlayback(detail ?: data,episodeIndex)
+                    }
                     progressBar.progress=0
                     oldVideo?.setPlaybackActive(false)
                     session.select(nextId,episodeIndex)
@@ -6445,8 +6466,7 @@ class MainActivity: Activity() {
         if(episodePanel!=null) return
         cancelPendingSeek()
         stopFastForward(refreshUi=false)
-        // 手机竖屏播放页按第三方参考实现的交互：选集只弹「数字宫格」底部弹层，不再套 TV 的
-        // 侧边面板（那边有跳转集数/上一组等遥控向操作，手机上一没必要二挡画面）。
+        // 手机播放器横竖屏共用底部弹层；电视继续使用原选集面板。
         if(phonePlayerLayout()) { showPhoneEpisodeSheet(data); return }
         val ticket=generation
         val overlayWasVisible=hud.visibility==View.VISIBLE
@@ -6542,13 +6562,15 @@ class MainActivity: Activity() {
         val progress=WatchProgress(data.series,data.episodes[episodeIndex],episodeIndex,position,p.duration.coerceAtLeast(0),ended,System.currentTimeMillis())
         library.save(progress,syncNow)
     }
-    private fun episodeKey(index: Int): String? {
-        val data=detail ?: return null
-        val episode=data.episodes.getOrNull(index) ?: return null
-        return "${data.series.id}:$episode"
+    private fun episodeKey(index: Int,data: Detail?=detail): String? {
+        val current=data ?: return null
+        val episode=current.episodes.getOrNull(index) ?: return null
+        return "${current.series.id}:$episode"
     }
     /** 切集时该集上次看到的坐标；没有记录（没看过或已看完）返回 0，即从头播。 */
-    private fun savedPosition(index: Int): Long = episodeKey(index)?.let { episodePositions[it] } ?: 0L
+    private fun savedPosition(index: Int,data: Detail?=detail): Long {
+        return episodeKey(index,data)?.let { episodePositions[it] } ?: 0L
+    }
     /** 同一集复用弹幕绑定；媒体信息晚到或连播交接后允许安全补启动。 */
     private fun startDanmaku() {
         val layer=danmakuView ?: return
@@ -6631,7 +6653,7 @@ class MainActivity: Activity() {
         if(phonePlayer?.hasActiveSpeedBoost()==true) phonePlayer?.restoreSpeedBeforeEpisodeChange()
         val wasForeground=foreground; foreground=false
         val oldPanel=episodePanel; episodePanel=null; oldPanel?.dismiss(); foreground=wasForeground
-        // 手机竖屏选集弹层同样随播放器一起收掉，否则会浮在详情页上
+        // 手机选集弹层随播放器一起收掉，否则会浮在详情页上。
         phoneEpisodeSheet?.dismiss(); phoneEpisodeSheet=null
         speedDialog?.dismiss(); speedDialog=null
         main.removeCallbacks(hideHud); resetPlaybackSeek()
@@ -8202,28 +8224,51 @@ class MainActivity: Activity() {
     fun skipEpisodePhone(direction: Int): Boolean = skipEpisode(direction).also { if(!it) PhoneUi.toast(this,"没有更多集数") }
     fun showPhoneEpisodePicker() { if(detail!=null) showEpisodePanel(pickerAnchor) }
 
-    /** 手机竖屏选集：底部数字宫格弹层（对齐第三方参考实现），选中后直接切集。 */
-    private fun showPhoneEpisodeSheet(data: com.hongguotv.core.Detail) {
-        // 已开着就先收掉旧的，避免叠两层
-        if(phoneEpisodeSheet!=null) { phoneEpisodeSheet?.dismiss(); phoneEpisodeSheet=null }
+    /** 手机横竖屏选集：先浏览所选季，确认分集后才切换播放。 */
+    private fun showPhoneEpisodeSheet(data: Detail) {
+        phoneEpisodeSheet?.dismiss()
         val playerUi=phonePlayer
+        val initial=if(offlineOnly) data else withCachedSeasons(data)
         var sheet: PhoneEpisodeSheet?=null
-        sheet=PhoneEpisodeSheet(this,data,episodeIndex,{ selected ->
-            // 弹层已经先关掉了；回调里只负责切集
-            if(selected!=episodeIndex) playEpisode(selected,savedPosition(selected))
-        },{
-            // 只清当前这一个实例的引用：用户重新打开后会换成新实例
-            if(phoneEpisodeSheet===sheet) {
-                phoneEpisodeSheet=null
-                playerUi?.setEpisodeSheetTop(null)
-            }
-        },previewAspectRatio=playerUi?.episodePreviewAspectRatio(),onPanelTopChanged={ top ->
-            if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetTop(top)
-        },onAnimationProgress={ progress ->
-            if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetProgress(progress)
-        },availableEpisodes=if (offlineOnly) data.episodes.indices.filter { offlineDownloads.lookup(data.episodes[it]) != null }.toSet() else null)
+        sheet=PhoneEpisodeSheet(this,initial,episodeIndex,landscape=phoneFullscreenPlayback,autoNext=library.autoNext,
+            loadSeason=::loadPhoneEpisodeSeason,onSelect=::playPhoneEpisodeSelection,onDismiss={
+                if(phoneEpisodeSheet===sheet) {
+                    phoneEpisodeSheet=null
+                    playerUi?.setEpisodeSheetTop(null)
+                }
+            },previewAspectRatio=playerUi?.episodePreviewAspectRatio(),onPanelTopChanged={ top ->
+                if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetTop(top)
+            },onAnimationProgress={ progress ->
+                if(phoneEpisodeSheet===sheet) playerUi?.setEpisodeSheetProgress(progress)
+            },availableEpisodes=if(offlineOnly) data.episodes.indices.filter { offlineDownloads.lookup(data.episodes[it])!=null }.toSet() else null)
         phoneEpisodeSheet=sheet
         sheet.show()
+        if(!offlineOnly && !initial.seasonsLoaded && detailExtrasJob==null) loadDetailExtras(initial)
+    }
+
+    /** 不使用会取消当前页面取流的 work；切季只是查看分集。 */
+    private fun loadPhoneEpisodeSeason(series: Series,done: (Detail?)->Unit) {
+        val cached=cachedSeriesDetail(series)
+        if(cached!=null) { done(cached); return }
+        val scheduled=scheduledSeries(series)
+        if(scheduled!=null) { done(Detail(scheduled,emptyList())); return }
+        val request=seriesDetailRequest(series)
+        io.execute {
+            val loaded=runCatching(request).getOrNull()
+            main.post { done(loaded) }
+        }
+    }
+
+    private fun playPhoneEpisodeSelection(data: Detail,index: Int) {
+        val current=detail ?: return
+        if(data.series.id==current.series.id) {
+            if(index!=episodeIndex) playEpisode(index,savedPosition(index))
+            return
+        }
+        val seasons=SeasonSnapshot.merge(current.sameName+current.series,data.sameName+data.series)
+        val target=withCachedSeasons(withSeasonRows(data,seasons))
+        library.observeFavoriteDetail(target,acknowledge=true)
+        playEpisode(index,savedPosition(index,target),seasonDetail=target)
     }
     private var phoneEpisodeSheet: PhoneEpisodeSheet?=null
     private fun updatePhoneVideoPosition(size: VideoSize) {
