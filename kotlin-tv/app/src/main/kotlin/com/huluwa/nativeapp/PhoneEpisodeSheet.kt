@@ -6,11 +6,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
@@ -25,6 +27,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.OneShotPreDrawListener
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -34,6 +37,7 @@ import com.hongguotv.core.Detail
 import com.hongguotv.core.SeasonSnapshot
 import com.hongguotv.core.Series
 import com.hongguotv.core.seasonLabels
+import com.hongguotv.core.seriesTitleWithoutSeason
 import kotlin.math.abs
 
 /** 手机选集：竖屏从底部展开，横屏全屏从右侧滑入；两者共用分季与点播。 */
@@ -42,7 +46,6 @@ class PhoneEpisodeSheet(
     data: Detail,
     current: Int,
     private val landscape: Boolean,
-    private val autoNext: Boolean,
     private val loadSeason: (Series, (Detail?) -> Unit) -> Unit,
     private val onSelect: (Detail, Int) -> Unit,
     private val onDismiss: () -> Unit,
@@ -61,21 +64,26 @@ class PhoneEpisodeSheet(
     private val seasonDetails = mutableMapOf<String, Detail>()
     private val loadingSeasons = mutableSetOf<String>()
     private lateinit var seriesTitle: TextView
-    private lateinit var playingLabel: TextView
-    private lateinit var overview: TextView
+    private lateinit var seasonBadge: TextView
     private lateinit var seasonScroll: HorizontalScrollView
     private lateinit var seasonStrip: SeasonButtonStrip
     private lateinit var episodeStatus: TextView
     private lateinit var episodeGrid: EpisodeGrid
-    private val muted = Color.rgb(178, 170, 176)
-    private val seasonAccent = Color.rgb(255, 145, 135)
 
     private fun dp(v: Int): Int {
         return PhoneUi.dp(activity, v)
     }
 
-    private fun text(v: String, size: Float, color: Int = Color.WHITE): TextView {
-        return PhoneUi.text(activity, v, size, color)
+    private fun text(size: Float, color: Int = PRIMARY_TEXT): TextView {
+        return PhoneUi.text(activity, "", size, color)
+    }
+
+    private fun choiceBackground(fill: Int, radius: Int): RippleDrawable {
+        return RippleDrawable(
+            ColorStateList.valueOf(PRESS_OVERLAY),
+            PortraitStyle.shape(activity, fill, radius),
+            PortraitStyle.shape(activity, Color.WHITE, radius),
+        )
     }
 
     private val dialog = object : Dialog(activity) {
@@ -206,29 +214,35 @@ class PhoneEpisodeSheet(
     }
 
     private fun build(): View {
-        val root = FrameLayout(activity).apply { setOnClickListener { requestDismiss() } }
-        backdrop = View(activity).apply {
+        val root = FrameLayout(activity)
+        val scrim = View(activity).apply {
             setBackgroundColor(backdropColor())
             alpha = 0f
+            contentDescription = "关闭选集"
+            setOnClickListener { requestDismiss() }
         }
-        root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+        backdrop = scrim
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         content = root
         val sheet = SheetPanel().apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(0xFF171717.toInt())
-                val corner = dp(22).toFloat()
+                setColor(PANEL_SURFACE)
+                val corner = dp(if (landscape) 20 else 24).toFloat()
                 cornerRadii = if (landscape) floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
                     else floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
             }
             isClickable = true
         }
         panel = sheet
+        ViewCompat.setAccessibilityPaneTitle(sheet, "选集")
+        val horizontalPadding = dp(if (landscape) 12 else 16)
+        val alignmentInset = dp(CELL_GAP / 2)
         PhoneInsets.listen(root) { topInset, bottomInset, _ ->
             sheet.topInset = topInset
             sheet.drawerSideInset = if (landscape) PhoneInsets.sideIndicator else 0
-            val topPadding = dp(10) + if (landscape) topInset else 0
-            sheet.setPadding(dp(18), topPadding, dp(18) + sheet.drawerSideInset, dp(8) + bottomInset)
+            val topPadding = if (landscape) dp(16) + topInset else dp(20)
+            sheet.setPadding(horizontalPadding, topPadding, horizontalPadding + sheet.drawerSideInset, dp(8) + bottomInset)
             sheet.requestLayout()
         }
         sheet.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
@@ -242,26 +256,31 @@ class PhoneEpisodeSheet(
             }
         }
 
-        overview = text("", 12f, muted).apply { maxLines = 1 }
-        sheet.addView(buildHeader(), PhoneUi.lp())
+        sheet.addView(buildHeader(), PhoneUi.lp(-2).apply {
+            marginStart = alignmentInset
+            marginEnd = alignmentInset
+        })
 
         val seasonLine = PhoneUi.row(activity)
         seasonScroll = HorizontalScrollView(activity).apply {
             visibility = View.GONE
             isHorizontalScrollBarEnabled = false
-            addView(seasonLine, FrameLayout.LayoutParams(-2, -1))
+            addView(seasonLine, FrameLayout.LayoutParams(-2, -2))
         }
         seasonStrip = SeasonButtonStrip(seasonScroll, seasonLine, ::seasonButton)
-        sheet.addView(seasonScroll, PhoneUi.lp(-1, dp(40)).apply { topMargin = dp(8) })
-        sheet.addView(View(activity).apply { setBackgroundColor(0xFF302E30.toInt()) },
-            PhoneUi.lp(-1, dp(1)).apply { topMargin = dp(9) })
-        val episodeHeader = PhoneUi.row(activity)
-        episodeHeader.addView(text("剧集", 13f), LinearLayout.LayoutParams(0, -2, 1f))
-        if (!landscape) episodeHeader.addView(overview, PhoneUi.lp(-2))
-        sheet.addView(episodeHeader, PhoneUi.lp(-1, dp(28)))
+        sheet.addView(seasonScroll, PhoneUi.lp().apply {
+            marginStart = alignmentInset
+            marginEnd = alignmentInset
+            topMargin = dp(8)
+        })
+        sheet.addView(View(activity).apply { setBackgroundColor(DIVIDER_COLOR) }, PhoneUi.lp(-1, dp(1)).apply {
+            marginStart = alignmentInset
+            marginEnd = alignmentInset
+            topMargin = dp(8)
+        })
 
         episodeGrid = EpisodeGrid()
-        episodeStatus = text("", 13f, muted).apply {
+        episodeStatus = text(13f, SECONDARY_TEXT).apply {
             gravity = Gravity.CENTER
             setOnClickListener { seasons.firstOrNull { it.id == browsedSeasonId }?.let(::browseSeason) }
         }
@@ -269,7 +288,7 @@ class PhoneEpisodeSheet(
             addView(episodeGrid, FrameLayout.LayoutParams(-1, -2))
             addView(episodeStatus, FrameLayout.LayoutParams(-1, -2))
         }
-        sheet.addView(episodeBody, PhoneUi.lp())
+        sheet.addView(episodeBody, PhoneUi.lp().apply { topMargin = dp(12) })
         root.addView(sheet, if (landscape) FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT)
             else FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         updatePlayback(playingDetail, playingIndex)
@@ -277,52 +296,29 @@ class PhoneEpisodeSheet(
     }
 
     private fun buildHeader(): View {
-        val heading = text("选集", 20f).apply { setTypeface(null, Typeface.BOLD) }
-        val titleRow = PhoneUi.row(activity)
-        if (!landscape) titleRow.addView(heading, PhoneUi.lp(-2))
-        seriesTitle = text("", 15f, 0xFFD8D2D5.toInt()).apply {
+        seriesTitle = text(if (landscape) 20f else 22f).apply {
+            setTypeface(null, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+            ViewCompat.setAccessibilityHeading(this, true)
         }
-        titleRow.addView(seriesTitle, LinearLayout.LayoutParams(-2, -2, 1f).apply {
-            if (!landscape) marginStart = dp(8)
-        })
-        if (landscape) titleRow.addView(overview, PhoneUi.lp(-2).apply { marginStart = dp(8) })
-        playingLabel = text("", 12f, muted).apply {
+        seasonBadge = text(12f, SEASON_ACCENT).apply {
+            gravity = Gravity.CENTER
+            maxWidth = dp(112)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setCompoundDrawablesRelativeWithIntrinsicBounds(
-                activity.getDrawable(R.drawable.ic_episode_playing)?.mutate()?.apply { setTint(seasonAccent) },
-                null, null, null)
-            compoundDrawablePadding = dp(6)
-            if (landscape) {
-                background = TvStyle.shape(activity, 0xFF222020.toInt(), radius = 6)
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-            }
+            background = PortraitStyle.shape(activity, SEASON_SURFACE, 8)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
-        val titles = PhoneUi.column(activity).apply {
-            addView(titleRow, PhoneUi.lp(-2))
-            addView(playingLabel, PhoneUi.lp(-2).apply { topMargin = dp(5) })
-        }
-        val header = FrameLayout(activity).apply {
-            addView(if (landscape) heading else titles, FrameLayout.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                if (!landscape) marginEnd = dp(48)
-            })
-            addView(text("✕", 17f).apply {
-                gravity = Gravity.CENTER
-                contentDescription = "关闭选集"
-                background = InsetDrawable(TvStyle.shape(activity, 0xFF252525.toInt(), radius = 16), dp(6))
-                setOnClickListener { requestDismiss() }
-            }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
-        }
-        if (!landscape) return header
-        return PhoneUi.column(activity).apply {
-            addView(header, PhoneUi.lp())
-            addView(titles, PhoneUi.lp())
+        return PhoneUi.row(activity).apply {
+            isBaselineAligned = false
+            minimumHeight = dp(32)
+            addView(seriesTitle, LinearLayout.LayoutParams(-2, -2, 1f))
+            addView(seasonBadge, PhoneUi.lp(-2).apply { marginStart = dp(8) })
         }
     }
 
-    /** 分季回填及自动切集只刷新在播信息，不替用户切换正在浏览的季。 */
+    /** 分季回填及自动切集更新当前集，不覆盖用户正在浏览的季。 */
     fun updatePlayback(data: Detail, index: Int) {
         if (closing) return
         playingDetail = data
@@ -336,28 +332,30 @@ class PhoneEpisodeSheet(
                 browsedSeasonId = data.series.id
                 locate = true
             }
-            renderSeasonTabs()
+            renderSeasonHeader(revealSelection = locate)
         }
-        val seasonLabel = if (seasons.size > 1) "${labels.getValue(data.series.id)} · " else ""
-        playingLabel.text = "正在播放  ${seasonLabel}第${index + 1}集"
         renderEpisodes(locate)
     }
 
     private fun seasonButton(season: Series): TextView {
-        return text("", 14f).apply {
+        return text(14f).apply {
             tag = season.id
-            layoutParams = PhoneUi.lp(-2, -1).apply { marginEnd = dp(8) }
+            layoutParams = PhoneUi.lp(-2).apply { marginEnd = dp(8) }
             gravity = Gravity.CENTER
-            minWidth = dp(74)
-            maxWidth = dp(156)
+            minHeight = dp(48)
+            minWidth = dp(64)
+            maxWidth = dp(152)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(14), 0, dp(14), 0)
+            isFocusable = true
             setOnClickListener { seasons.firstOrNull { it.id == tag }?.let(::browseSeason) }
         }
     }
 
-    private fun renderSeasonTabs() {
+    private fun renderSeasonHeader(revealSelection: Boolean) {
+        val season = seasons.first { it.id == browsedSeasonId }
+        seriesTitle.text = seriesTitleWithoutSeason(season.title)
+        seasonBadge.text = labels.getValue(season.id)
         val wasVisible = seasonScroll.visibility == View.VISIBLE
         seasonScroll.visibility = if (seasons.size > 1) View.VISIBLE else View.GONE
         if (seasons.size <= 1) return
@@ -365,12 +363,15 @@ class PhoneEpisodeSheet(
             val selected = season.id == browsedSeasonId
             button.text = labels.getValue(season.id)
             button.isSelected = selected
-            button.setTextColor(if (selected) seasonAccent else 0xFFD8D2D5.toInt())
+            button.setTextColor(if (selected) SEASON_ACCENT else SECONDARY_TEXT)
             button.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            button.background = if (selected) TvStyle.shape(activity, 0xFF392625.toInt(), 0xFF80504A.toInt(), radius = 9)
-                else TvStyle.shape(activity, 0xFF242324.toInt(), radius = 9)
+            button.background = InsetDrawable(
+                choiceBackground(if (selected) SEASON_SURFACE else Color.TRANSPARENT, 18),
+                0, dp(6), 0, dp(6),
+            )
+            button.setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        if (!wasVisible) OneShotPreDrawListener.add(seasonScroll) {
+        if (!wasVisible || revealSelection) OneShotPreDrawListener.add(seasonScroll) {
             buttons.firstOrNull { it.isSelected }?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height), true) }
         }
     }
@@ -378,7 +379,7 @@ class PhoneEpisodeSheet(
     private fun browseSeason(season: Series) {
         if (closing) return
         browsedSeasonId = season.id
-        renderSeasonTabs()
+        renderSeasonHeader(revealSelection = true)
         val shouldLoad = season.id != playingDetail.series.id && season.id !in seasonDetails && loadingSeasons.add(season.id)
         renderEpisodes(locate = true)
         if (shouldLoad) loadSeason(season) { loaded ->
@@ -396,13 +397,8 @@ class PhoneEpisodeSheet(
 
     private fun renderEpisodes(locate: Boolean) {
         val data = browsedDetail()
-        val season = seasons.first { it.id == browsedSeasonId }
-        seriesTitle.text = if (landscape) season.title else "· ${season.title}"
         val count = data?.episodes?.size ?: 0
         val loading = browsedSeasonId in loadingSeasons
-        val episodeCount = if (landscape) "· 共${count}集" else "共${count}集"
-        overview.text = episodeCount + if (autoNext) " · 自动连播" else ""
-        overview.visibility = if (count > 0) View.VISIBLE else View.GONE
         episodeStatus.text = when {
             loading -> "正在加载分集…"
             data == null -> "分集加载失败，点此重试"
@@ -410,6 +406,7 @@ class PhoneEpisodeSheet(
             else -> "暂无剧集"
         }
         episodeStatus.isClickable = data == null && !loading
+        episodeStatus.setTextColor(if (episodeStatus.isClickable) SEASON_ACCENT else SECONDARY_TEXT)
         episodeStatus.minHeight = maxOf(dp(64), episodeGrid.height)
         episodeStatus.visibility = if (count == 0) View.VISIBLE else View.GONE
         episodeGrid.visibility = if (count > 0) View.VISIBLE else View.GONE
@@ -448,7 +445,7 @@ class PhoneEpisodeSheet(
     }
 
     private inner class EpisodeGrid : RecyclerView(activity) {
-        private val spans = GridLayoutManager(activity, if (landscape) 1 else PORTRAIT_COLUMNS)
+        private val spans = GridLayoutManager(activity, 1)
         private val cells = EpisodeCells()
         private var locateOnMeasure = false
 
@@ -459,13 +456,12 @@ class PhoneEpisodeSheet(
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            if (landscape) {
-                val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-                val columns = ((width + dp(CELL_GAP)) / (dp(LANDSCAPE_CELL_WIDTH) + dp(CELL_GAP))).coerceAtLeast(1)
-                if (columns != spans.spanCount) {
-                    spans.spanCount = columns
-                    locateOnMeasure = true
-                }
+            val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+            val fittingColumns = (width / dp(MIN_CELL_WIDTH + CELL_GAP)).coerceAtLeast(1)
+            val columns = if (landscape) fittingColumns else minOf(PORTRAIT_COLUMNS, fittingColumns)
+            if (columns != spans.spanCount) {
+                spans.spanCount = columns
+                locateOnMeasure = true
             }
             val height = MeasureSpec.getSize(heightMeasureSpec)
             if (locateOnMeasure && cells.count > 0 && height > 0) {
@@ -502,23 +498,29 @@ class PhoneEpisodeSheet(
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): EpisodeCell {
-            val cell = PhoneUi.row(activity).apply {
-                gravity = Gravity.CENTER
-                layoutParams = RecyclerView.LayoutParams(if (landscape) dp(LANDSCAPE_CELL_WIDTH) else -1, dp(CELL_HEIGHT)).apply {
-                    if (!landscape) {
-                        marginStart = dp(CELL_GAP / 2)
-                        marginEnd = dp(CELL_GAP / 2)
-                    }
+            val cell = FrameLayout(activity).apply {
+                isFocusable = true
+                layoutParams = RecyclerView.LayoutParams(-1, dp(CELL_HEIGHT)).apply {
+                    marginStart = dp(CELL_GAP / 2)
+                    marginEnd = dp(CELL_GAP / 2)
                     bottomMargin = dp(CELL_GAP)
                 }
             }
-            val icon = ImageView(activity).apply {
-                setImageResource(R.drawable.ic_episode_playing)
+            val label = text(16f).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            val label = text("", 16f)
-            cell.addView(icon, PhoneUi.lp(dp(12), dp(12)).apply { marginEnd = dp(4) })
-            cell.addView(label, PhoneUi.lp(-2))
+            val icon = ImageView(activity).apply {
+                setImageResource(R.drawable.ic_episode_playing)
+                setColorFilter(ON_ACCENT)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            cell.addView(label, FrameLayout.LayoutParams(-1, -1))
+            cell.addView(icon, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(4)
+                marginEnd = dp(4)
+            })
             val holder = EpisodeCell(cell, label, icon)
             cell.setOnClickListener {
                 val index = holder.bindingAdapterPosition
@@ -532,10 +534,10 @@ class PhoneEpisodeSheet(
             val available = availableEpisodes?.contains(position) != false
             holder.icon.visibility = if (selected) View.VISIBLE else View.GONE
             holder.label.text = (position + 1).toString()
-            holder.label.setTextColor(if (selected) Color.WHITE else 0xFFE5E1E2.toInt())
+            holder.label.setTextColor(if (selected) ON_ACCENT else PRIMARY_TEXT)
             holder.label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             holder.itemView.apply {
-                background = TvStyle.shape(activity, if (selected) 0xFFCC4338.toInt() else 0xFF292929.toInt(), radius = 9)
+                background = choiceBackground(if (selected) SEASON_ACCENT else CELL_SURFACE, 12)
                 isEnabled = available
                 isSelected = selected
                 alpha = if (available) 1f else .3f
@@ -546,8 +548,18 @@ class PhoneEpisodeSheet(
 
     private companion object {
         const val PORTRAIT_COLUMNS = 5
-        const val LANDSCAPE_CELL_WIDTH = 54
-        const val CELL_HEIGHT = 46
+        const val MIN_CELL_WIDTH = 48
+        const val CELL_HEIGHT = 48
         const val CELL_GAP = 8
+
+        val PANEL_SURFACE = 0xFF18181C.toInt()
+        val CELL_SURFACE = 0xFF29292F.toInt()
+        val DIVIDER_COLOR = 0xFF333339.toInt()
+        val PRIMARY_TEXT = 0xFFF6F4F5.toInt()
+        val SECONDARY_TEXT = 0xFFB7B5C0.toInt()
+        val SEASON_SURFACE = 0xFF3B282B.toInt()
+        val SEASON_ACCENT = 0xFFFF9388.toInt()
+        val ON_ACCENT = 0xFF351719.toInt()
+        val PRESS_OVERLAY = 0x22FFFFFF
     }
 }

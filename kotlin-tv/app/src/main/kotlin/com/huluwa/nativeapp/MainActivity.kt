@@ -6466,7 +6466,7 @@ class MainActivity: Activity() {
         if(episodePanel!=null) return
         cancelPendingSeek()
         stopFastForward(refreshUi=false)
-        // 手机播放器横竖屏共用底部弹层；电视继续使用原选集面板。
+        // 手机播放器横竖屏共用选集组件；电视继续使用原选集面板。
         if(phonePlayerLayout()) { showPhoneEpisodeSheet(data); return }
         val ticket=generation
         val overlayWasVisible=hud.visibility==View.VISIBLE
@@ -8231,7 +8231,7 @@ class MainActivity: Activity() {
         val initial=if(offlineOnly) data else withCachedSeasons(data)
         val drawer=phoneFullscreenPlayback && resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE
         var sheet: PhoneEpisodeSheet?=null
-        sheet=PhoneEpisodeSheet(this,initial,episodeIndex,landscape=drawer,autoNext=library.autoNext,
+        sheet=PhoneEpisodeSheet(this,initial,episodeIndex,landscape=drawer,
             loadSeason=::loadPhoneEpisodeSeason,onSelect=::playPhoneEpisodeSelection,onDismiss={
                 if(phoneEpisodeSheet===sheet) {
                     phoneEpisodeSheet=null

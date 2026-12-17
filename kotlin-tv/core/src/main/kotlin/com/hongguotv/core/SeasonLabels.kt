@@ -7,6 +7,13 @@ private fun trimSeasonLabel(value: String): String = value.trim {
     it.isWhitespace() || it in SEASON_LABEL_DELIMITERS
 }
 
+/** 季号单独展示时，只取显式季号前的剧名。 */
+fun seriesTitleWithoutSeason(raw: String): String {
+    val title = seriesTitle(raw)
+    val season = SeasonPattern.find(title) ?: return title
+    return trimSeasonLabel(title.substring(0, season.range.first)).ifEmpty { title }
+}
+
 /** 季标签优先采用已知季号；缺少季号的后续条目才从剧名中提取独立季名。 */
 fun seasonLabels(items: Collection<Series>): Map<String, String> {
     val firstSeasonId = SeasonSnapshot.ordered(items).firstOrNull()?.id
