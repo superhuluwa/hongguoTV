@@ -11,7 +11,7 @@ import java.util.concurrent.Executors
  */
 object InstallStatsPing {
     private val worker = Executors.newSingleThreadExecutor()
-    private val heartbeat = DeviceHeartbeatClient()
+    private val heartbeat = DeviceHeartbeatClient(transport = AppServiceConnection.heartbeatTransport)
 
     @Volatile
     private var started = false

@@ -26,11 +26,13 @@ object DeviceId {
     @Synchronized
     fun get(context: Context): String {
         cached?.let { return it }
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        // 冷启动更新可早于 Application 注册完成，此时直接使用进程级 base Context。
+        val app = context.applicationContext ?: context
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val stored = prefs.getString(KEY_ID, null)?.takeIf(::valid)
         // 从旧版升级时复用原来的安装 ID，避免设备被误算成一次新安装。
         val legacy = if(!legacyMigrated && stored==null) {
-            context.applicationContext.getSharedPreferences("install_stats", Context.MODE_PRIVATE)
+            app.getSharedPreferences("install_stats", Context.MODE_PRIVATE)
                 .getString("install_id", null)?.takeIf(::valid)
         } else null
         legacyMigrated=true

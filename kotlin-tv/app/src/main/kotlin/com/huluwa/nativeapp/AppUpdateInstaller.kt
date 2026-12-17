@@ -12,6 +12,7 @@ import com.hongguotv.core.AppUpdateInfo
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -20,8 +21,8 @@ import java.util.concurrent.TimeUnit
 object AppUpdateInstaller {
     private val worker=Executors.newSingleThreadExecutor()
     private val http=OkHttpClient.Builder()
-        .connectTimeout(10,TimeUnit.SECONDS)
-        .readTimeout(60,TimeUnit.SECONDS)
+        .connectTimeout(3,TimeUnit.SECONDS)
+        .readTimeout(20,TimeUnit.SECONDS)
         .callTimeout(10,TimeUnit.MINUTES)
         .build()
 
@@ -37,6 +38,7 @@ object AppUpdateInstaller {
         onError: (String)->Unit,
     ) {
         worker.execute {
+            var partial: File?=null
             try {
                 check(AppUpdateChannel.accepts(update)) { "更新包类型或最低系统与当前设备不匹配，已阻止下载" }
                 // 小米等旧电视的外部应用目录可能不可写，更新包统一保存到无需存储权限的内部目录。
@@ -50,46 +52,62 @@ object AppUpdateInstaller {
                 }
                 val target=File(directory,"hongguotv-${update.latestVersionCode}-${update.variant}.apk")
                 val temp=File(directory,"${target.name}.part")
+                partial=temp
                 // 同版本已完整下载并校验过：授权回来重试、取消安装后重试都直接复用，不重下。
                 if(target.exists() && verified(target,update)) {
                     activity.runOnUiThread { onProgress(100,target.length(),target.length()) }
                     activity.runOnUiThread { onDone(target) }
                     return@execute
                 }
-                val call=Request.Builder().url(update.apkUrl).get().build()
-                http.newCall(call).execute().use { response ->
-                    if(!response.isSuccessful) error("下载失败：HTTP ${response.code}")
-                    val body=response.body ?: error("下载内容为空")
-                    val total=body.contentLength().takeIf { it>0 } ?: update.apkSize
-                    temp.delete()
-                    body.byteStream().use { input ->
-                        temp.outputStream().use { output ->
-                            val buffer=ByteArray(64*1024)
-                            var received=0L
-                            var lastPercent=-1
-                            while(true) {
-                                val count=input.read(buffer)
-                                if(count<0) break
-                                output.write(buffer,0,count)
-                                received+=count
-                                val percent=if(total>0) (received*100/total).toInt().coerceIn(0,100) else 0
-                                if(percent!=lastPercent) { lastPercent=percent; activity.runOnUiThread { onProgress(percent,received,total) } }
+                AppServiceConnection.download(update.apkUrl) { apkUrl ->
+                    val call=Request.Builder().url(apkUrl).get().build()
+                    http.newCall(call).execute().use { response ->
+                        if(!response.isSuccessful) throw IOException("下载失败：HTTP ${response.code}")
+                        val body=response.body ?: throw IOException("下载内容为空")
+                        val total=body.contentLength().takeIf { it>0 } ?: update.apkSize
+                        check(!temp.exists() || temp.delete()) { "无法清理更新临时文件，请检查应用存储状态" }
+                        // 换线后从头下载，避免把另一入口的响应拼接到未完成文件中。
+                        activity.runOnUiThread { onProgress(0,0L,total) }
+                        body.byteStream().use { input ->
+                            val output=localFile { temp.outputStream() }
+                            try {
+                                val buffer=ByteArray(64*1024)
+                                var received=0L
+                                var lastPercent=-1
+                                while(true) {
+                                    val count=input.read(buffer)
+                                    if(count<0) break
+                                    localFile { output.write(buffer,0,count) }
+                                    received+=count
+                                    val percent=if(total>0) (received*100/total).toInt().coerceIn(0,100) else 0
+                                    if(percent!=lastPercent) { lastPercent=percent; activity.runOnUiThread { onProgress(percent,received,total) } }
+                                }
+                            } finally {
+                                localFile { output.close() }
                             }
                         }
+                        if(update.apkSize>0 && temp.length()!=update.apkSize) throw IOException("APK 大小校验失败")
+                        if(update.apkSha256.isNotBlank()) {
+                            val actual=localFile { sha256(temp) }
+                            if(!actual.equals(update.apkSha256,ignoreCase=true)) throw IOException("APK 哈希校验失败")
+                        }
+                        check(!target.exists() || target.delete()) { "无法替换已有 APK，请检查应用存储状态" }
+                        if(!temp.renameTo(target)) error("无法保存 APK")
                     }
-                    if(update.apkSize>0 && temp.length()!=update.apkSize) error("APK 大小校验失败")
-                    if(update.apkSha256.isNotBlank()) {
-                        val actual=sha256(temp)
-                        if(!actual.equals(update.apkSha256,ignoreCase=true)) error("APK 哈希校验失败")
-                    }
-                    target.delete()
-                    if(!temp.renameTo(target)) error("无法保存 APK")
-                    activity.runOnUiThread { onDone(target) }
                 }
+                activity.runOnUiThread { onDone(target) }
             } catch (problem: Throwable) {
+                partial?.delete()
                 activity.runOnUiThread { onError(problem.message ?: "下载失败") }
             }
         }
+    }
+
+    /** 存储失败不代表服务故障，避免磁盘已满时误切线路和重复下载。 */
+    private inline fun <T> localFile(action: () -> T): T = try {
+        action()
+    } catch (problem: IOException) {
+        throw IllegalStateException("读写 APK 文件失败，请检查存储空间",problem)
     }
 
     /** 本地文件与服务器声明的大小、哈希一致才算可复用。 */

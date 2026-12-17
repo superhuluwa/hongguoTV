@@ -5,11 +5,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** 在线更新服务地址，以及标准版和 Android 5 兼容版的更新渠道。 */
 object AppUpdate {
-    const val ENDPOINT = "http://taihe.678120.cn:8008"
+    const val ENDPOINT = AppServiceEndpoints.PRIMARY
     const val STANDARD = "standard"
     const val ANDROID5 = "android5"
 
@@ -70,7 +71,7 @@ class OkHttpAppUpdateTransport(
 ) : AppUpdateTransport {
     override fun get(url: String): String =
         client.newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             response.body?.string().orEmpty()
         }
 }

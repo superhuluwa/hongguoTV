@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 
 /** 红果统计服务：启动上报和前台心跳。 */
 object DeviceHeartbeat {
-    const val ENDPOINT = "http://taihe.678120.cn:8008"
+    const val ENDPOINT = AppServiceEndpoints.PRIMARY
 }
 
 /** 可注入的 POST 传输，便于测试。返回 HTTP 状态码。 */
