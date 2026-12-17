@@ -10,7 +10,7 @@ object AppServiceEndpoints {
     const val PRIMARY = "http://taihe.678120.cn:8008"
     const val BACKUP = "http://123.57.172.104"
 
-    private val origins = listOf(PRIMARY, BACKUP, "http://192.168.3.77:8008").map(String::toHttpUrl)
+    private val origins = listOf(PRIMARY, BACKUP, "http://192.168.3.77:8008").map { it.toHttpUrl() }
     private val apkPath = Regex("^/api/v1/releases/[0-9]+/apk/?$")
 
     fun normalize(endpoint: String?): String = if (endpoint == BACKUP) BACKUP else PRIMARY
