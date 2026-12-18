@@ -22,6 +22,7 @@ class App: Application() {
         RuntimeLog.appStart(base)
         // 冷启动静默检查属于进程生命周期，Activity 重建不会重复请求或弹框。
         AppServiceConnection.initialize(base)
+        AppUpdateConnection.initialize(base)
         AppUpdateStartupCheck.startOnce(base)
     }
 }

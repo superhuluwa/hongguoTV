@@ -181,9 +181,11 @@ FFmpeg。标准版 APK 位于 `kotlin-tv/app/build/outputs/apk/standard/debug/ap
 缓存，类型或最低系统不匹配时停止下载。后端需同步更新支持该协议；旧兼容客户端需先手动
 覆盖安装一次支持新协议的兼容版，此后自动更新才会持续获取对应的兼容包。
 
-更新检查、APK 下载、启动上报和心跳共用主备路由，使用 SP 保存线路和恢复探测进度。
-主入口故障自动转备用，按 1、2、4、6、8 分钟间隔探测主入口，之后每 8 分钟继续，恢复即切回；
-地址、FRP 映射与切换细节见[更新与统计服务主备方案](docs/APP_SERVICE_FAILOVER.md)。
+更新检查和 APK 下载优先使用自有主备服务，全部失败后依次尝试 GitHub 直连、`ghfast.top`、
+`gh-proxy.org`。版本清单和 APK 均支持这三条应急线路。SP 分别保存检查与下载的成功线路、
+故障原因和重试时间，下次启动先使用仍有效的成功线路，同时在后台探测自有服务；故障探测间隔
+为 1、2、4、6、8 分钟，之后每 8 分钟继续，恢复后优先回到自有服务。启动上报和心跳继续使用
+独立的自有主备路由。地址、缓存、FRP 映射与更新清单见[服务线路与应急更新方案](docs/APP_SERVICE_FAILOVER.md)。
 
 兼容版的 AAC 软解仅在 API 21/22 启用；HEIC 图片先尝试系统解码，失败后由 libheif 与
 libde265 软件解码，结果继续复用 Glide 位图池和磁盘缓存。为控制老设备内存，HEIC 文件上限
@@ -208,7 +210,7 @@ libde265 软件解码，结果继续复用 Glide 位图池和磁盘缓存。为�
 bash scripts/publish-tv-release.sh
 ```
 
-也可以在 [GitHub Actions](https://github.com/superhuluwa/hongguoTV/actions/workflows/release.yml) 点击 **Run workflow** 发布。该流程读取已经完成的构建，不重新编译或修改签名；按同一任务的构建记录和 `dual-apks.json`，将标准版 `hongguotv-kotlin-<版本号>.apk` 与兼容版 `hongguotv-kotlin-<版本号>-android5.apk` 一起上传到 Assets；缺包时停止，旧构建可用 `--single-apk` 仅发布当前 APK，标签为 `build-v<versionName>-<versionCode>` 并指向实际构建的源码提交。推送代码不会自动发版。
+也可以在 [GitHub Actions](https://github.com/superhuluwa/hongguoTV/actions/workflows/release.yml) 点击 **Run workflow** 发布。该流程读取已经完成的构建，不重新编译或修改签名；按同一任务的构建记录和 `dual-apks.json`，将标准版 `hongguotv-kotlin-<版本号>.apk`、兼容版 `hongguotv-kotlin-<版本号>-android5.apk` 和自动生成的 `update.json` 一起上传到 Assets；缺包时停止，旧构建可用 `--single-apk` 仅发布当前 APK，标签为 `build-v<versionName>-<versionCode>` 并指向实际构建的源码提交。推送代码不会自动发版。
 
 认证、指定构建任务、模拟执行、断线恢复和 self-hosted runner 配置见 [发布说明](docs/GITHUB_RELEASE.md)。
 

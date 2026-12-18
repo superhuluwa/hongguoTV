@@ -3,12 +3,15 @@ package com.huluwa.nativeapp
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.widget.Toast
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.hongguotv.core.AppUpdateInfo
+import com.hongguotv.core.GitHubAppUpdate
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -51,20 +54,28 @@ object AppUpdateInstaller {
                     "更新下载目录不可写，请检查应用存储状态后重试"
                 }
                 val target=File(directory,"hongguotv-${update.latestVersionCode}-${update.variant}.apk")
-                val temp=File(directory,"${target.name}.part")
+                val temp=File(directory,"${target.nameWithoutExtension}.part.apk")
                 partial=temp
                 // 同版本已完整下载并校验过：授权回来重试、取消安装后重试都直接复用，不重下。
                 if(target.exists() && verified(target,update)) {
+                    verifyApkIdentity(activity,target,update)
                     activity.runOnUiThread { onProgress(100,target.length(),target.length()) }
                     activity.runOnUiThread { onDone(target) }
                     return@execute
                 }
-                AppServiceConnection.download(update.apkUrl) { apkUrl ->
-                    val call=Request.Builder().url(apkUrl).get().build()
-                    http.newCall(call).execute().use { response ->
+                AppUpdateConnection.download(update) { candidate ->
+                    val client=if(candidate.source.isOwn) http else GitHubAppUpdate.http
+                    val request=if(candidate.source.isOwn) Request.Builder().url(candidate.apkUrl).get().build()
+                        else GitHubAppUpdate.request(candidate.apkUrl)
+                    client.newCall(request).execute().use { response ->
                         if(!response.isSuccessful) throw IOException("下载失败：HTTP ${response.code}")
                         val body=response.body ?: throw IOException("下载内容为空")
-                        val total=body.contentLength().takeIf { it>0 } ?: update.apkSize
+                        val contentLength=body.contentLength()
+                        if(contentLength>GitHubAppUpdate.MAX_APK_BYTES ||
+                            candidate.apkSize>0 && contentLength>=0 && contentLength!=candidate.apkSize) {
+                            throw IOException("APK 大小与更新信息不符")
+                        }
+                        val total=contentLength.takeIf { it>0 } ?: candidate.apkSize
                         check(!temp.exists() || temp.delete()) { "无法清理更新临时文件，请检查应用存储状态" }
                         // 换线后从头下载，避免把另一入口的响应拼接到未完成文件中。
                         activity.runOnUiThread { onProgress(0,0L,total) }
@@ -77,6 +88,10 @@ object AppUpdateInstaller {
                                 while(true) {
                                     val count=input.read(buffer)
                                     if(count<0) break
+                                    if(received+count>GitHubAppUpdate.MAX_APK_BYTES ||
+                                        candidate.apkSize>0 && received+count>candidate.apkSize) {
+                                        throw IOException("APK 下载内容超过声明大小")
+                                    }
                                     localFile { output.write(buffer,0,count) }
                                     received+=count
                                     val percent=if(total>0) (received*100/total).toInt().coerceIn(0,100) else 0
@@ -86,11 +101,12 @@ object AppUpdateInstaller {
                                 localFile { output.close() }
                             }
                         }
-                        if(update.apkSize>0 && temp.length()!=update.apkSize) throw IOException("APK 大小校验失败")
-                        if(update.apkSha256.isNotBlank()) {
+                        if(candidate.apkSize>0 && temp.length()!=candidate.apkSize) throw IOException("APK 大小校验失败")
+                        if(candidate.apkSha256.isNotBlank()) {
                             val actual=localFile { sha256(temp) }
-                            if(!actual.equals(update.apkSha256,ignoreCase=true)) throw IOException("APK 哈希校验失败")
+                            if(!actual.equals(candidate.apkSha256,ignoreCase=true)) throw IOException("APK 哈希校验失败")
                         }
+                        verifyApkIdentity(activity,temp,candidate)
                         check(!target.exists() || target.delete()) { "无法替换已有 APK，请检查应用存储状态" }
                         if(!temp.renameTo(target)) error("无法保存 APK")
                     }
@@ -115,6 +131,39 @@ object AppUpdateInstaller {
         if(update.apkSize>0 && file.length()!=update.apkSize) return false
         if(!Regex("[0-9a-fA-F]{64}").matches(update.apkSha256)) return false
         return sha256(file).equals(update.apkSha256,ignoreCase=true)
+    }
+
+    /** 安装包必须属于本应用，且与当前版本使用同一组签名证书。 */
+    @Suppress("DEPRECATION")
+    private fun verifyApkIdentity(activity: Activity, file: File, update: AppUpdateInfo) {
+        val manager=activity.packageManager
+        val flags=if(Build.VERSION.SDK_INT>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val candidate=manager.getPackageArchiveInfo(file.absolutePath,flags)
+            ?: error("无法识别更新安装包，已阻止安装")
+        val installed=manager.getPackageInfo(activity.packageName,flags)
+        val code=if(Build.VERSION.SDK_INT>=28) candidate.longVersionCode else candidate.versionCode.toLong()
+        check(candidate.packageName==activity.packageName && code==update.latestVersionCode &&
+            candidate.versionName==update.latestVersionName && code>BuildConfig.VERSION_CODE) {
+            "更新安装包的包名或版本不匹配，已阻止安装"
+        }
+        if(Build.VERSION.SDK_INT>=24 && update.minSdk>0) {
+            check(candidate.applicationInfo?.minSdkVersion==update.minSdk) {
+                "更新安装包的最低系统与更新信息不符，已阻止安装"
+            }
+        }
+        val expected=signatures(installed)
+        check(expected.isNotEmpty() && signatures(candidate)==expected) {
+            "更新安装包的签名与当前应用不同，已阻止安装"
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signatures(info: PackageInfo): Set<String> {
+        val certificates=if(Build.VERSION.SDK_INT>=28) info.signingInfo?.apkContentsSigners else info.signatures
+        return certificates.orEmpty().map { certificate ->
+            MessageDigest.getInstance("SHA-256").digest(certificate.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     fun install(activity: Activity, file: File) {

@@ -5,9 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.hongguotv.core.AppServiceEndpoints
 import com.hongguotv.core.AppServiceRouter
-import com.hongguotv.core.AppUpdateTransport
 import com.hongguotv.core.HeartbeatTransport
-import com.hongguotv.core.OkHttpAppUpdateTransport
 import com.hongguotv.core.OkHttpHeartbeatTransport
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,7 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-/** 进程级服务路由：SP 恢复、统一故障切换，以及备用期间的主服务恢复探测。 */
+/** 自有统计服务路由；更新检查与下载使用独立的健康记录和 GitHub 应急线路。 */
 object AppServiceConnection {
     private const val PREFS = "app-service-routing-v1"
     private const val KEY_ENDPOINT = "active_endpoint"
@@ -48,18 +46,7 @@ object AppServiceConnection {
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
-    private val updateHttp = OkHttpAppUpdateTransport(http)
     private val heartbeatHttp = OkHttpHeartbeatTransport(http)
-
-    val updateTransport = AppUpdateTransport { url ->
-        connection().execute { endpoint ->
-            val body = updateHttp.get(AppServiceEndpoints.urlAt(url, endpoint))
-            // 防止网关错误页、空响应或其他站点的成功响应被误当作「没有更新」。
-            val valid = runCatching { JSONObject(body).get("available") is Boolean }.getOrDefault(false)
-            if (!valid) throw IOException("更新服务响应格式错误")
-            body
-        }
-    }
 
     val heartbeatTransport = HeartbeatTransport { url, body ->
         connection().execute { endpoint ->
@@ -100,17 +87,6 @@ object AppServiceConnection {
             }
         }
     }
-
-    /** 展示更新信息后线路仍可能变化，实际下载时再次读取统一路由。 */
-    fun downloadUrl(url: String): String = if (AppServiceEndpoints.isManagedDownload(url)) {
-        AppServiceEndpoints.urlAt(url, connection().snapshot().endpoint)
-    } else url
-
-    /** 下载中断时由调用方清理临时文件，并从另一入口重新下载同一版本和渠道。 */
-    fun <T> download(url: String, request: (String) -> T): T =
-        if (AppServiceEndpoints.isManagedDownload(url)) {
-            connection().execute { endpoint -> request(AppServiceEndpoints.urlAt(url, endpoint)) }
-        } else request(url)
 
     private fun connection(): AppServiceRouter {
         check(initialized) { "服务路由尚未初始化" }
@@ -155,13 +131,15 @@ object AppServiceConnection {
 
     private fun intervalMillis(): Long = TimeUnit.MINUTES.toMillis(probeMinutes[probeStep])
 
-    private fun probePrimary(expected: AppServiceRouter.Selection) {
-        if (router.snapshot() != expected) return
+    private val healthResults = mutableMapOf<String, Pair<Long, Boolean>>()
+
+    /** 更新恢复与统计恢复共用短期探测结果，避免同一入口被同时重复探测。 */
+    internal fun isHealthy(endpoint: String): Boolean = synchronized(healthResults) {
+        require(endpoint == AppServiceEndpoints.PRIMARY || endpoint == AppServiceEndpoints.BACKUP)
+        val now = System.currentTimeMillis()
+        healthResults[endpoint]?.takeIf { now >= it.first && now - it.first < 5_000L }?.let { return@synchronized it.second }
         val healthy = runCatching {
-            val request = Request.Builder()
-                .url("${AppServiceEndpoints.PRIMARY}/healthz")
-                .header("Cache-Control", "no-cache")
-                .get().build()
+            val request = Request.Builder().url("$endpoint/healthz").header("Cache-Control", "no-cache").get().build()
             healthHttp.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) false else {
                     val result = JSONObject(response.body?.string().orEmpty())
@@ -169,6 +147,13 @@ object AppServiceConnection {
                 }
             }
         }.getOrDefault(false)
+        healthResults[endpoint] = System.currentTimeMillis() to healthy
+        healthy
+    }
+
+    private fun probePrimary(expected: AppServiceRouter.Selection) {
+        if (router.snapshot() != expected) return
+        val healthy = isHealthy(AppServiceEndpoints.PRIMARY)
         if (healthy) {
             if (router.recoverPrimary(expected)) RuntimeLog.add("主服务恢复，后续请求已切回主线路")
             return

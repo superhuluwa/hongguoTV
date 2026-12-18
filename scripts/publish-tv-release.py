@@ -152,9 +152,9 @@ def prepare_assets(directory, result, output, single_apk=False):
     commit = result.get("commit", "")
     if not isinstance(name, str) or Path(name).name != name or not name.endswith(".apk"):
         raise ReleaseError("构建记录中的 APK 文件名无效。")
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9][0-9A-Za-z.+_-]*", version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9][0-9A-Za-z.+_-]{0,63}", version):
         raise ReleaseError("构建记录中的版本名称无效。")
-    if type(code) is not int or code <= 0:
+    if type(code) is not int or not 0 < code <= 2147483647:
         raise ReleaseError("构建记录中的版本代码无效。")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ReleaseError("构建记录中缺少完整的源码提交哈希。")
@@ -446,6 +446,47 @@ def recover_upload(github, release_id, path):
     return None
 
 
+def update_manifest(metadata, tag, notes, output):
+    """从已经核对大小和哈希的构建记录生成客户端应急更新清单。"""
+    variants = {}
+    for artifact in metadata.get("artifacts") or [metadata]:
+        minimum_sdk = artifact["minSdk"]
+        variant = "android5" if minimum_sdk <= 22 else "standard"
+        if variant == "standard" and minimum_sdk < 24:
+            raise ReleaseError("标准版更新清单要求最低 Android API 24。")
+        if artifact["apkSize"] > 128 * 1024 * 1024:
+            raise ReleaseError("APK 超过客户端允许的 128 MiB 上限，已停止发布。")
+        if variant in variants:
+            raise ReleaseError("同一更新清单中出现了重复的安装包渠道。")
+        variants[variant] = {
+            "name": artifact["artifactName"], "minSdk": minimum_sdk,
+            "size": artifact["apkSize"], "sha256": artifact["sha256"],
+        }
+    manifest = {
+        "schema": 1, "packageName": metadata["packageName"],
+        "versionName": metadata["versionName"], "versionCode": metadata["versionCode"],
+        "tag": tag, "sourceCommit": metadata["commit"], "notes": notes[:12000],
+        "variants": variants,
+    }
+    content = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    if len(content.encode("utf-8")) > 65536:
+        raise ReleaseError("更新清单超过客户端允许的 64 KiB 上限，请缩短更新说明。")
+    path = output / "update.json"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def can_be_latest(github, metadata, tag):
+    """补发旧版本不允许把客户端的更新入口切回旧包。"""
+    latest = github.request("GET", "/releases/latest", missing_ok=True)
+    if latest is None or latest["tag_name"] == tag:
+        return True
+    matched = re.fullmatch(r"build-v.+-([1-9][0-9]*)", latest["tag_name"])
+    if matched is None:
+        raise ReleaseError("无法识别当前 Latest 的版本代码，已停止发布，避免更新入口倒退。")
+    return metadata["versionCode"] > int(matched.group(1))
+
+
 def publish(github, assets, metadata, notes, dry_run=False):
     tag = f"build-v{metadata['versionName']}-{metadata['versionCode']}"
     required = {item["artifactName"] for item in metadata.get("artifacts") or [metadata]}
@@ -463,6 +504,7 @@ def publish(github, assets, metadata, notes, dry_run=False):
         commits = commit_changes(github, tag, metadata["commit"])
     else:
         commits = None
+    make_latest = can_be_latest(github, metadata, tag)
     fields = {
         "tag_name": tag,
         "target_commitish": metadata["commit"],
@@ -471,6 +513,8 @@ def publish(github, assets, metadata, notes, dry_run=False):
         "draft": True,
         "prerelease": False,
     }
+    manifest_notes = (release.get("body") or "") if release and not release["draft"] else fields["body"]
+    assets = [*assets, update_manifest(metadata, tag, manifest_notes, assets[0].parent)]
     if dry_run:
         old_assets = {
             item["name"]: item for item in list_release_assets(github, release["id"])
@@ -492,7 +536,8 @@ def publish(github, assets, metadata, notes, dry_run=False):
                 print(f"模拟上传到 Assets：{path.name}（{path.stat().st_size} 字节，"
                       f"SHA-256：{digest(path)}）", flush=True)
         if not release or release["draft"]:
-            print(f"模拟正式发布 Release 并设为 Latest（缺少标签 {tag} 时由 GitHub 自动创建）。", flush=True)
+            target = "设为 Latest" if make_latest else "保留为历史版本，不改变 Latest"
+            print(f"模拟正式发布 Release 并{target}（缺少标签 {tag} 时由 GitHub 自动创建）。", flush=True)
         return tag, None
     if release:
         if release["draft"]:
@@ -516,12 +561,15 @@ def publish(github, assets, metadata, notes, dry_run=False):
             if asset_matches(existing, path):
                 print(f"Assets 已有完整附件，保留：{path.name}", flush=True)
                 continue
+            if not is_draft and existing and existing.get("state") == "uploaded" and existing.get("size", 0) > 0:
+                raise ReleaseError(f"已发布附件 {path.name} 与本次内容不一致，禁止覆盖；请递增版本后重新发布。")
             print(f"上传到 Assets：{path.name}（{path.stat().st_size} 字节）", flush=True)
             if existing:
                 github.request("DELETE", f"/releases/assets/{existing['id']}", missing_ok=True)
             url = upload_url + "?" + urllib.parse.urlencode({"name": path.name})
             uploaded = github.request(
-                "POST", url, path.read_bytes(), "application/vnd.android.package-archive",
+                "POST", url, path.read_bytes(),
+                "application/json" if path.suffix == ".json" else "application/vnd.android.package-archive",
                 recover=lambda: recover_upload(github, release["id"], path),
             )
             if not asset_matches(uploaded, path):
@@ -536,8 +584,12 @@ def publish(github, assets, metadata, notes, dry_run=False):
         if missing:
             raise ReleaseError("Release 的 Assets 中缺少完整附件：" + "、".join(missing))
         if is_draft:
-            print("APK 已上传到 Assets，正在正式发布 Release 并设为 Latest……", flush=True)
-            published = github.request("PATCH", f"/releases/{release['id']}", {"draft": False, "make_latest": "true"})
+            # 上传期间可能已有更新版本发布，公开前再次判断，避免覆盖新的 Latest。
+            make_latest = can_be_latest(github, metadata, tag)
+            target = "设为 Latest" if make_latest else "保留为历史版本，不改变 Latest"
+            print(f"APK 与更新清单已上传到 Assets，正在正式发布 Release 并{target}……", flush=True)
+            published = github.request("PATCH", f"/releases/{release['id']}",
+                                       {"draft": False, "make_latest": "true" if make_latest else "false"})
             if published.get("draft", True):
                 raise ReleaseError("GitHub 返回的 Release 仍为草稿。")
             release_url = published["html_url"]
@@ -546,8 +598,8 @@ def publish(github, assets, metadata, notes, dry_run=False):
             f"{error}\nRelease 尚未确认附件齐全并发布完成：{release_url}。重新执行脚本可继续补传。"
         ) from None
     for path in assets:
-        apk = uploaded_assets[path.name]
-        print(f"APK 下载地址（{path.name}）：{apk['browser_download_url']}", flush=True)
+        asset = uploaded_assets[path.name]
+        print(f"附件下载地址（{path.name}）：{asset['browser_download_url']}", flush=True)
     return tag, release_url
 
 
