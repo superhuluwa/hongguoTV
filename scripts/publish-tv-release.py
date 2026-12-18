@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""发布打包服务器已完成的标准版与 Android 5 兼容版 APK，不重新编译应用。"""
+"""发布打包服务器已完成的双渠道 APK 和自动生成的更新清单，不重新编译应用。"""
 
 import argparse
 import hashlib
@@ -41,7 +41,8 @@ class GitHub:
         endpoint = urllib.parse.urlsplit(url)
         if endpoint.hostname not in ("api.github.com", "uploads.github.com"):
             raise ReleaseError("GitHub API 返回了无效的上传地址。")
-        if data is not None and content_type == "application/json":
+        # API 请求编码 JSON 对象；update.json 附件的原始字节直接上传。
+        if data is not None and content_type == "application/json" and not isinstance(data, (bytes, bytearray)):
             data = json.dumps(data).encode("utf-8")
         operation = f"{method} {endpoint.hostname}{endpoint.path}"
         attempts = 4

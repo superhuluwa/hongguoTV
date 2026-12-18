@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在 Debian 上发布已完成的标准版和 Android 5 兼容版，不重新编译应用。
+# 在 Debian 上发布已有的双渠道 APK 和自动生成的更新清单，不重新编译应用。
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -12,12 +12,14 @@ usage() {
   cat <<'HELP'
 用法：bash scripts/publish-tv-release.sh [--local] [发布参数]
 
-默认连接 Debian 打包服务器，将最新成功构建的两个 APK 上传到同一个 GitHub Release，并设为 Latest。
+默认连接 Debian 打包服务器，将最新成功构建的两个 APK 和自动生成的 update.json 上传到同一个 GitHub Release。
+更新清单包含包名、版本、源码提交及两种 APK 的文件名、最低 SDK、大小和 SHA-256；较新版本设为 Latest。
 标准版为 hongguotv-kotlin-<版本号>.apk，兼容版为 hongguotv-kotlin-<版本号>-android5.apk。
 从同一任务目录的 dual-apks.json 读取兼容包，校验版本、提交、签名记录及两包文件大小、SHA-256。
 默认缺少任何一个包都会停止；需要沿用单包发布时显式添加 --single-apk。
 发布流程为创建 Release 草稿、上传附件、正式发布；所需 tag 由 GitHub 随发布自动创建。
-重复执行会补齐已有 Release 缺失的 APK，已上传完整的 APK 会保留。
+重复执行会补齐已有 Release 缺失的 APK 和 update.json，已上传且内容匹配的附件会保留。
+为旧版本补清单时指定对应的 --task-id；不重新编译 APK，也不会把 Latest 切回旧版本。
 GitHub 认证复用本机 GH_TOKEN / GITHUB_TOKEN 或已保存的 GitHub Git 凭据。
 
   --local           已在 Debian 打包机上时使用，直接读取本机构建产物
