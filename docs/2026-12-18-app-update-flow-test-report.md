@@ -1,5 +1,7 @@
 # App 更新与 APK 下载链路测试报告
 
+清单补齐后的最新结果见[更新流程复测报告](2026-12-18-app-update-flow-retest-report.md)。本文保留首次测试记录。
+
 测试时间：2026-12-18 12:22:55 至 12:27:50（北京时间）。测试源码：`1c54ed4d6ac13803d71533acf391c2b5db7daa1e`。
 
 **结论：主备服务的更新检查和 APK 下载正常；GitHub 自动兜底更新当前未打通。** GitHub 直连和 `gh-proxy.org` 可以完整下载 APK，但缺少客户端所需的 `update.json`；`ghfast.top` 在本次测试网络下持续发生 TLS 握手失败。
