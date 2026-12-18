@@ -1,0 +1,1791 @@
+{
+  "tested_source_commit": "1c54ed4d6ac13803d71533acf391c2b5db7daa1e",
+  "started_at": "2026-12-18T12:22:55+08:00",
+  "finished_at": "2026-12-18T12:27:50+08:00",
+  "request_count": 40,
+  "method": "公开 HTTP GET 实测、APK 完整下载及文件身份核对、客户端源码流程核对",
+  "scope_note": "主备服务和第三方来源均从当前工作机访问；未运行 Android 真机或模拟器。APK 证书摘要核对不等同于系统安装或完整签名算法验证。",
+  "requests": [
+    {
+      "name": "backup-health",
+      "url": "http://123.57.172.104/healthz",
+      "checked_at": "2026-12-18T04:22:55.627548+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.117,
+      "time_total": 0.09946,
+      "time_starttransfer": 0.099194,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 71,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/healthz",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "service": "hongguoTvServer",
+        "status": "ok",
+        "online_window_seconds": 300
+      }
+    },
+    {
+      "name": "primary-health",
+      "url": "https://hg.678120.cn:8888/healthz",
+      "checked_at": "2026-12-18T04:22:55.741735+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.233,
+      "time_total": 0.220012,
+      "time_starttransfer": 0.219867,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 71,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/healthz",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "service": "hongguoTvServer",
+        "status": "ok",
+        "online_window_seconds": 300
+      }
+    },
+    {
+      "name": "backup-standard",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:22:56.057140+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.545,
+      "time_total": 0.532065,
+      "time_starttransfer": 0.531616,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1007,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1428,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:22:56.023325182+08:00"
+      }
+    },
+    {
+      "name": "backup-android5",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:22:56.058970+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.431,
+      "time_total": 0.417044,
+      "time_starttransfer": 0.416874,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1016,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1428,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:22:56.022296789+08:00"
+      }
+    },
+    {
+      "name": "primary-android5",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:22:56.079727+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.57,
+      "time_total": 0.556268,
+      "time_starttransfer": 0.555579,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1016,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1428,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:22:56.022296796+08:00"
+      }
+    },
+    {
+      "name": "primary-standard",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:22:56.085537+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.576,
+      "time_total": 0.563434,
+      "time_starttransfer": 0.563013,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1007,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1428&platform=android&source=manual&version_name=1.4.28&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1428,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:22:56.026796594+08:00"
+      }
+    },
+    {
+      "name": "release-latest",
+      "url": "https://api.github.com/repos/superhuluwa/hongguoTV/releases/latest",
+      "checked_at": "2026-12-18T04:22:56.246429+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.504,
+      "time_total": 0.489259,
+      "time_starttransfer": 0.483075,
+      "ssl_verify_result": 0,
+      "content_type": "application/json; charset=utf-8",
+      "size_download": 5961,
+      "num_redirects": 0,
+      "final_url": "https://api.github.com/repos/superhuluwa/hongguoTV/releases/latest",
+      "headers": [
+        {
+          "status": "HTTP/2 200 ",
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "server": "github.com",
+          "content-length": "5961"
+        }
+      ],
+      "release": {
+        "tag_name": "build-v1.4.32-1432",
+        "published_at": "2026-12-17T10:45:17Z",
+        "target_commitish": "8a33db2a8f53b112be58bbb874cda7862c2715ab"
+      },
+      "assets": [
+        {
+          "name": "hongguotv-kotlin-1.4.32-android5.apk",
+          "size": 4198527,
+          "digest": "sha256:2f60a4c5d4f43e4faba7373b281b848f73e00a6505a56501416b5c955997588c",
+          "browser_download_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk"
+        },
+        {
+          "name": "hongguotv-kotlin-1.4.32.apk",
+          "size": 1537237,
+          "digest": "sha256:637fea2cb26458f58f1c8e0c8bd395db798e2d7438d766a9b08ba86a3014537a",
+          "browser_download_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk"
+        }
+      ]
+    },
+    {
+      "name": "github-manifest-latest",
+      "url": "https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "checked_at": "2026-12-18T04:22:56.760640+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.703,
+      "time_total": 0.690615,
+      "time_starttransfer": 0.690276,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 1,
+      "final_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 302 ",
+          "content-type": "text/html; charset=utf-8",
+          "location": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "0"
+        },
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "9"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "ghproxy-manifest-latest",
+      "url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "checked_at": "2026-12-18T04:22:56.797601+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.717,
+      "time_total": 0.696911,
+      "time_starttransfer": 0.696656,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 0,
+      "final_url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache, no-store, must-revalidate, max-age=0",
+          "server": "cloudflare"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "ghfast-manifest-latest",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "checked_at": "2026-12-18T04:22:57.313255+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.253,
+      "time_total": 1.240763,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "headers": []
+    },
+    {
+      "name": "primary-android5-newsdk",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=36&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.018709+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.73,
+      "time_total": 0.709224,
+      "time_starttransfer": 0.709023,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1015,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=36&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:08.963434757+08:00"
+      }
+    },
+    {
+      "name": "primary-standard-newer",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:24:09.024491+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.738,
+      "time_total": 0.720049,
+      "time_starttransfer": 0.719911,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1007,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1432,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:08.963422840+08:00"
+      }
+    },
+    {
+      "name": "primary-android5-newer",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.029220+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.741,
+      "time_total": 0.722828,
+      "time_starttransfer": 0.722605,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1016,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1432,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:08.967484989+08:00"
+      }
+    },
+    {
+      "name": "primary-android5-older",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.035817+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.749,
+      "time_total": 0.733657,
+      "time_starttransfer": 0.733508,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1015,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:08.975487306+08:00"
+      }
+    },
+    {
+      "name": "primary-standard-older",
+      "url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:24:09.039042+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.753,
+      "time_total": 0.735989,
+      "time_starttransfer": 0.735812,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1006,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:08.972636636+08:00"
+      }
+    },
+    {
+      "name": "backup-standard-older",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:24:09.399201+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.374,
+      "time_total": 0.359533,
+      "time_starttransfer": 0.358981,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1006,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:09.356449241+08:00"
+      }
+    },
+    {
+      "name": "backup-android5-older",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.409848+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.38,
+      "time_total": 0.361195,
+      "time_starttransfer": 0.360698,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1015,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:09.367305367+08:00"
+      }
+    },
+    {
+      "name": "backup-android5-newer",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=21&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.412245+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.373,
+      "time_total": 0.356515,
+      "time_starttransfer": 0.355954,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1016,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=21&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1432,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:09.362908505+08:00"
+      }
+    },
+    {
+      "name": "backup-standard-newer",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=26&variant=standard",
+      "checked_at": "2026-12-18T04:24:09.412346+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.376,
+      "time_total": 0.359284,
+      "time_starttransfer": 0.358865,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1007,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1432&platform=android&source=manual&version_name=1.4.32&sdk_int=26&variant=standard",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": false,
+        "installed_version_code": 1432,
+        "variant": "standard",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99.apk",
+          "apk_size": 1528329,
+          "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "variant": "standard",
+          "min_sdk": 24,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:09.367469601+08:00"
+      }
+    },
+    {
+      "name": "backup-android5-newsdk",
+      "url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=36&variant=android5",
+      "checked_at": "2026-12-18T04:24:09.734703+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.335,
+      "time_total": 0.32151,
+      "time_starttransfer": 0.320635,
+      "ssl_verify_result": 0,
+      "content_type": "application/json",
+      "size_download": 1015,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/update?versionCode=1427&platform=android&source=manual&version_name=1.4.27&sdk_int=36&variant=android5",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "content-type": "application/json"
+        }
+      ],
+      "response": {
+        "available": true,
+        "installed_version_code": 1427,
+        "variant": "android5",
+        "variant_available": true,
+        "latest": {
+          "task_id": 428,
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "artifact_name": "hongguotv-1.4.28-1428-44deaf99-android5.apk",
+          "apk_size": 4188646,
+          "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "variant": "android5",
+          "min_sdk": 21,
+          "package_name": "com.huluwa.nativeapp",
+          "signature_sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+          "apk_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+          "commit": "44deaf99c2b3d6a6a95285710148836f9a318808",
+          "commit_subject": "fix: 完善继续观看按钮区域的上下滑动处理",
+          "completed_at": "2026-12-15T03:56:49+00:00"
+        },
+        "current": {
+          "version_name": "1.4.28",
+          "version_code": 1428,
+          "task_id": 428,
+          "updated_at": "2026-12-15T21:47:36.338239487+08:00",
+          "notes": "修复弹幕不连贯问题"
+        },
+        "comparison": "versionCode",
+        "cold_start": false,
+        "source": "manual",
+        "checked_at": "2026-12-18T12:24:09.700958836+08:00"
+      }
+    },
+    {
+      "name": "github-android5-apk",
+      "url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk",
+      "checked_at": "2026-12-18T04:24:11.441707+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 2.025,
+      "time_total": 2.011043,
+      "time_starttransfer": 1.269356,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 4198527,
+      "num_redirects": 1,
+      "final_url": "https://release-assets.githubusercontent.com/github-production-release-asset/1460820399/fee74a62-dd35-4f4f-aed4-56a52f3fce99?[已隐藏临时下载凭据]",
+      "headers": [
+        {
+          "status": "HTTP/2 302 ",
+          "content-type": "text/html; charset=utf-8",
+          "location": "https://release-assets.githubusercontent.com/github-production-release-asset/1460820399/fee74a62-dd35-4f4f-aed4-56a52f3fce99?[已隐藏临时下载凭据]",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "0"
+        },
+        {
+          "status": "HTTP/2 200 ",
+          "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+          "age": "0",
+          "content-disposition": "attachment; filename=hongguotv-kotlin-1.4.32-android5.apk",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "4198527"
+        }
+      ]
+    },
+    {
+      "name": "github-manifest-1432",
+      "url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "checked_at": "2026-12-18T04:24:11.708659+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.172,
+      "time_total": 0.159681,
+      "time_starttransfer": 0.159477,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 0,
+      "final_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "9"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "github-manifest-1428",
+      "url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "checked_at": "2026-12-18T04:24:12.277372+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.568,
+      "time_total": 0.556569,
+      "time_starttransfer": 0.556365,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 0,
+      "final_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "9"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "github-standard-apk",
+      "url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk",
+      "checked_at": "2026-12-18T04:24:13.236835+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 3.501,
+      "time_total": 3.480718,
+      "time_starttransfer": 2.553317,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 1537237,
+      "num_redirects": 1,
+      "final_url": "https://release-assets.githubusercontent.com/github-production-release-asset/1460820399/e78a44ed-ed2a-47a1-b2e6-0ffed894160e?[已隐藏临时下载凭据]",
+      "headers": [
+        {
+          "status": "HTTP/2 302 ",
+          "content-type": "text/html; charset=utf-8",
+          "location": "https://release-assets.githubusercontent.com/github-production-release-asset/1460820399/e78a44ed-ed2a-47a1-b2e6-0ffed894160e?[已隐藏临时下载凭据]",
+          "cache-control": "no-cache",
+          "server": "github.com",
+          "content-length": "0"
+        },
+        {
+          "status": "HTTP/2 200 ",
+          "server": "Windows-Azure-Blob/1.0 Microsoft-HTTPAPI/2.0",
+          "age": "0",
+          "content-disposition": "attachment; filename=hongguotv-kotlin-1.4.32.apk",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "1537237"
+        }
+      ]
+    },
+    {
+      "name": "ghfast-android5-apk",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk",
+      "checked_at": "2026-12-18T04:24:13.644905+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.367,
+      "time_total": 1.350618,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk",
+      "headers": []
+    },
+    {
+      "name": "ghfast-standard-apk",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk",
+      "checked_at": "2026-12-18T04:24:14.739791+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.47,
+      "time_total": 1.457941,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk",
+      "headers": []
+    },
+    {
+      "name": "ghfast-manifest-1432",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "checked_at": "2026-12-18T04:24:14.859051+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.213,
+      "time_total": 1.201824,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "headers": []
+    },
+    {
+      "name": "ghfast-manifest-1428",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "checked_at": "2026-12-18T04:24:15.980407+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.24,
+      "time_total": 1.227301,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "headers": []
+    },
+    {
+      "name": "ghproxy-android5-apk",
+      "url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk",
+      "checked_at": "2026-12-18T04:24:16.677379+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 1.818,
+      "time_total": 1.804408,
+      "time_starttransfer": 0.922619,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 4198527,
+      "num_redirects": 0,
+      "final_url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32-android5.apk",
+      "headers": [
+        {
+          "status": "HTTP/2 200 ",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "4198527",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "content-disposition": "attachment; filename=hongguotv-kotlin-1.4.32-android5.apk",
+          "server": "cloudflare"
+        }
+      ]
+    },
+    {
+      "name": "ghproxy-manifest-1432",
+      "url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "checked_at": "2026-12-18T04:24:16.976686+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.208,
+      "time_total": 0.194415,
+      "time_starttransfer": 0.193668,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 0,
+      "final_url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache, no-store, must-revalidate, max-age=0",
+          "server": "cloudflare"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "ghproxy-manifest-1428",
+      "url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "checked_at": "2026-12-18T04:24:17.189847+00:00",
+      "curl_exit": 0,
+      "http_code": 404,
+      "error": "",
+      "elapsed": 0.213,
+      "time_total": 0.19927,
+      "time_starttransfer": 0.198995,
+      "ssl_verify_result": 0,
+      "content_type": "text/plain; charset=utf-8",
+      "size_download": 9,
+      "num_redirects": 0,
+      "final_url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/update.json",
+      "headers": [
+        {
+          "status": "HTTP/2 404 ",
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-cache, no-store, must-revalidate, max-age=0",
+          "server": "cloudflare"
+        }
+      ],
+      "body_preview": "Not Found"
+    },
+    {
+      "name": "ghproxy-standard-apk",
+      "url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk",
+      "checked_at": "2026-12-18T04:24:17.603198+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 1.622,
+      "time_total": 1.606305,
+      "time_starttransfer": 0.83108,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 1537237,
+      "num_redirects": 0,
+      "final_url": "https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.32-1432/hongguotv-kotlin-1.4.32.apk",
+      "headers": [
+        {
+          "status": "HTTP/2 200 ",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "1537237",
+          "age": "4",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "content-disposition": "attachment; filename=hongguotv-kotlin-1.4.32.apk",
+          "server": "cloudflare"
+        }
+      ]
+    },
+    {
+      "name": "release-1428",
+      "url": "https://api.github.com/repos/superhuluwa/hongguoTV/releases/tags/build-v1.4.28-1428",
+      "checked_at": "2026-12-18T04:24:18.047490+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 0.421,
+      "time_total": 0.408507,
+      "time_starttransfer": 0.40489,
+      "ssl_verify_result": 0,
+      "content_type": "application/json; charset=utf-8",
+      "size_download": 6688,
+      "num_redirects": 0,
+      "final_url": "https://api.github.com/repos/superhuluwa/hongguoTV/releases/tags/build-v1.4.28-1428",
+      "headers": [
+        {
+          "status": "HTTP/2 200 ",
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, s-maxage=60",
+          "server": "github.com",
+          "content-length": "6688"
+        }
+      ],
+      "release": {
+        "tag_name": "build-v1.4.28-1428",
+        "published_at": "2026-12-15T13:50:10Z",
+        "target_commitish": "44deaf99c2b3d6a6a95285710148836f9a318808"
+      },
+      "assets": [
+        {
+          "name": "hongguotv-kotlin-1.4.28-android5.apk",
+          "size": 4188646,
+          "digest": "sha256:45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+          "browser_download_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/hongguotv-kotlin-1.4.28-android5.apk"
+        },
+        {
+          "name": "hongguotv-kotlin-1.4.28.apk",
+          "size": 1528329,
+          "digest": "sha256:ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+          "browser_download_url": "https://github.com/superhuluwa/hongguoTV/releases/download/build-v1.4.28-1428/hongguotv-kotlin-1.4.28.apk"
+        }
+      ]
+    },
+    {
+      "name": "ghfast-manifest-retry",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "checked_at": "2026-12-18T04:24:18.317633+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.127,
+      "time_total": 1.11452,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "headers": []
+    },
+    {
+      "name": "backup-standard-apk",
+      "url": "http://123.57.172.104/api/v1/releases/1428/apk?variant=standard&task_id=428",
+      "checked_at": "2026-12-18T04:24:23.468474+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 14.056,
+      "time_total": 14.043384,
+      "time_starttransfer": 0.584272,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 1528329,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/releases/1428/apk?variant=standard&task_id=428",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=\"hongguotv-1.4.28-1428-44deaf99.apk\"",
+          "content-length": "1528329",
+          "content-type": "application/vnd.android.package-archive"
+        }
+      ]
+    },
+    {
+      "name": "primary-standard-apk",
+      "url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+      "checked_at": "2026-12-18T04:24:23.913868+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 15.622,
+      "time_total": 15.604971,
+      "time_starttransfer": 1.085386,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 1528329,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=standard&task_id=428",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "1528329",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=\"hongguotv-1.4.28-1428-44deaf99.apk\""
+        }
+      ]
+    },
+    {
+      "name": "backup-android5-apk",
+      "url": "http://123.57.172.104/api/v1/releases/1428/apk?variant=android5&task_id=428",
+      "checked_at": "2026-12-18T04:24:37.865755+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 28.451,
+      "time_total": 28.431473,
+      "time_starttransfer": 0.630964,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 4188646,
+      "num_redirects": 0,
+      "final_url": "http://123.57.172.104/api/v1/releases/1428/apk?variant=android5&task_id=428",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=\"hongguotv-1.4.28-1428-44deaf99-android5.apk\"",
+          "content-length": "4188646",
+          "content-type": "application/vnd.android.package-archive"
+        }
+      ]
+    },
+    {
+      "name": "primary-android5-apk",
+      "url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+      "checked_at": "2026-12-18T04:24:47.696148+00:00",
+      "curl_exit": 0,
+      "http_code": 200,
+      "error": "",
+      "elapsed": 38.676,
+      "time_total": 38.663593,
+      "time_starttransfer": 0.741575,
+      "ssl_verify_result": 0,
+      "content_type": "application/vnd.android.package-archive",
+      "size_download": 4188646,
+      "num_redirects": 0,
+      "final_url": "https://hg.678120.cn:8888/api/v1/releases/1428/apk?variant=android5&task_id=428",
+      "headers": [
+        {
+          "status": "HTTP/1.1 200 OK",
+          "server": "nginx/1.31.8",
+          "content-type": "application/vnd.android.package-archive",
+          "content-length": "4188646",
+          "cache-control": "no-store",
+          "content-disposition": "attachment; filename=\"hongguotv-1.4.28-1428-44deaf99-android5.apk\""
+        }
+      ]
+    },
+    {
+      "name": "ghfast-root",
+      "url": "https://ghfast.top/",
+      "checked_at": "2026-12-18T04:25:47.846022+00:00",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.134,
+      "time_total": 1.118675,
+      "time_starttransfer": 0.0,
+      "ssl_verify_result": 1,
+      "content_type": null,
+      "size_download": 0,
+      "num_redirects": 0,
+      "final_url": "https://ghfast.top/",
+      "headers": []
+    },
+    {
+      "name": "ghfast-tls12",
+      "url": "https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json",
+      "curl_exit": 35,
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443",
+      "elapsed": 1.11922
+    }
+  ],
+  "apk_inspection": [
+    {
+      "name": "backup-android5-apk",
+      "size": 4188646,
+      "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1428,
+          "versionName": "1.4.28",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 21,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "backup-standard-apk",
+      "size": 1528329,
+      "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1428,
+          "versionName": "1.4.28",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 24,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "ghfast-android5-apk",
+      "status": "下载失败",
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443"
+    },
+    {
+      "name": "ghfast-standard-apk",
+      "status": "下载失败",
+      "http_code": 0,
+      "error": "curl: (35) OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to ghfast.top:443"
+    },
+    {
+      "name": "ghproxy-android5-apk",
+      "size": 4198527,
+      "sha256": "2f60a4c5d4f43e4faba7373b281b848f73e00a6505a56501416b5c955997588c",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1432,
+          "versionName": "1.4.32",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 21,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "ghproxy-standard-apk",
+      "size": 1537237,
+      "sha256": "637fea2cb26458f58f1c8e0c8bd395db798e2d7438d766a9b08ba86a3014537a",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1432,
+          "versionName": "1.4.32",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 24,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "github-android5-apk",
+      "size": 4198527,
+      "sha256": "2f60a4c5d4f43e4faba7373b281b848f73e00a6505a56501416b5c955997588c",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1432,
+          "versionName": "1.4.32",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 21,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "github-standard-apk",
+      "size": 1537237,
+      "sha256": "637fea2cb26458f58f1c8e0c8bd395db798e2d7438d766a9b08ba86a3014537a",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1432,
+          "versionName": "1.4.32",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 24,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "primary-android5-apk",
+      "size": 4188646,
+      "sha256": "45ea3a55ddb9fb5a958bfceae4a8d5b662049d830f2f52560ed774f70b29be12",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1428,
+          "versionName": "1.4.28",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 21,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    },
+    {
+      "name": "primary-standard-apk",
+      "size": 1528329,
+      "sha256": "ff733bf21d3121f74e9594d3608a04ed836d8943d9bde66d4e1f9ad4d399c4a8",
+      "zip_crc_error": null,
+      "manifest": {
+        "manifest": {
+          "versionCode": 1428,
+          "versionName": "1.4.28",
+          "compileSdkVersion": 36,
+          "compileSdkVersionCodename": "16",
+          "package": "com.huluwa.nativeapp",
+          "platformBuildVersionCode": 36,
+          "platformBuildVersionName": 16
+        },
+        "uses-sdk": {
+          "minSdkVersion": 24,
+          "targetSdkVersion": 36
+        }
+      },
+      "signing": {
+        "schemes": [
+          "v2"
+        ],
+        "certificates": [
+          {
+            "sha256": "6a96d222058b56059e45fc0507c347459aa6559e42b3e4f7601f2504be1f66a3",
+            "subject": "CN=HongGuoTv,OU=Release,O=HongGuoTv,L=Beijing,ST=Beijing,C=CN"
+          }
+        ]
+      },
+      "checks": {
+        "size_matches": true,
+        "sha256_matches": true,
+        "package_matches": true,
+        "version_code_matches": true,
+        "version_name_matches": true,
+        "min_sdk_matches": true,
+        "certificate_matches": true
+      },
+      "status": "通过"
+    }
+  ]
+}
