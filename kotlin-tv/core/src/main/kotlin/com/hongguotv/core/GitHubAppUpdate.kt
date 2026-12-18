@@ -15,7 +15,7 @@ object GitHubAppUpdate {
     const val RELEASES = "https://github.com/$REPOSITORY/releases"
     const val MAX_APK_BYTES = 128L * 1024 * 1024
     private val allowedHosts = setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
-        "ghfast.top", "gh-proxy.org")
+        "gh-proxy.org")
     private val versionPattern = Regex("[0-9][0-9A-Za-z.+_-]{0,63}")
     private val checksumPattern = Regex("[0-9a-fA-F]{64}")
 

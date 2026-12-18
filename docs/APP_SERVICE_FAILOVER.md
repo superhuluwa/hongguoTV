@@ -24,11 +24,10 @@ docker exec frpc /usr/bin/frpc reload -c /etc/frp/frpc.ini
 1. 自有主入口 `https://hg.678120.cn:8888`。
 2. 自有备用入口 `http://123.57.172.104`。
 3. GitHub 直连。
-4. `ghfast.top` 镜像。
-5. `gh-proxy.org` 镜像。
+4. `gh-proxy.org` 镜像。
 
-GitHub 与两个镜像的顺序和参考项目 `N3urda/hongguoTV` 一致。清单和 APK 都支持相同的三条
-应急线路；只读取自己的 `superhuluwa/hongguoTV` 仓库，不接收参考项目的安装包。
+清单和 APK 都支持 GitHub 直连与 `gh-proxy.org` 两条应急线路；只读取自己的
+`superhuluwa/hongguoTV` 仓库，不接收其他项目的安装包。
 
 正常的“没有更新”和服务端明确返回的业务提示不会绕过到其他来源。网络异常、HTTP 错误、
 响应协议不完整、渠道不匹配等错误才触发下一来源；所有来源均失败时，手动检查显示来源不可用，
@@ -68,7 +67,6 @@ GitHub 与两个镜像的顺序和参考项目 `N3urda/hongguoTV` 一致。清�
 
 ```text
 https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json
-https://ghfast.top/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json
 https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/latest/download/update.json
 ```
 
@@ -87,7 +85,7 @@ https://gh-proxy.org/https://github.com/superhuluwa/hongguoTV/releases/latest/do
 未知来源安装权限的自动续装流程保持原样。
 
 GitHub 和镜像只使用独立 HTTPS 客户端，不携带设备 ID、账号或 Cookie；初始请求固定当前仓库，
-重定向仅允许 GitHub 已知下载域名及这两个镜像。只有支持该机制的客户端才能使用应急更新；
+重定向仅允许 GitHub 已知下载域名及 `gh-proxy.org`。只有支持该机制的客户端才能使用应急更新；
 旧客户端需先通过原有服务或手动覆盖安装升级一次，且正式 Release 必须已上传 `update.json`。
 
 ## 启动统计与心跳

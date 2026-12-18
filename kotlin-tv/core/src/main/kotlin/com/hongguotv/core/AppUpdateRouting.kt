@@ -3,12 +3,11 @@ package com.hongguotv.core
 
 import org.json.JSONObject
 
-/** 自有服务优先；应急线路与参考项目保持一致。 */
+/** 自有服务优先；应急线路依次使用 GitHub 直连与 gh-proxy.org。 */
 enum class AppUpdateSource(val label: String, val endpoint: String? = null, val mirrorHost: String? = null) {
     PRIMARY("自有主入口", AppServiceEndpoints.PRIMARY),
     BACKUP("自有备用入口", AppServiceEndpoints.BACKUP),
     GITHUB("GitHub 直连"),
-    GHFAST("ghfast.top", mirrorHost = "ghfast.top"),
     GH_PROXY("gh-proxy.org", mirrorHost = "gh-proxy.org");
 
     val isOwn: Boolean get() = endpoint != null
