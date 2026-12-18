@@ -3,6 +3,7 @@ import com.android.build.api.instrumentation.FramesComputationMode
 import com.android.build.api.instrumentation.InstrumentationScope
 import com.hongguotv.buildlogic.Media3PreloadGuard
 import com.hongguotv.buildlogic.Media3UnusedController
+import com.hongguotv.buildlogic.OptimizeStandardApk
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.util.Properties
@@ -93,10 +94,35 @@ androidComponents {
         variant.signingConfig?.enableV1Signing?.set(true)
     }
     onVariants(selector().withFlavor("compatibility" to "standard").withBuildType("release")) { variant ->
-        // 播放页和电视首页使用自定义控制栏，标准发行版可裁剪 Media3 内置控制器。
+        // 使用自定义控制栏，标准发行版可裁剪 Media3 内置控制器及设计预览。
         variant.instrumentation.transformClassesWith(
             Media3UnusedController::class.java, InstrumentationScope.ALL,
         ) {}
+        // 项目未依赖完整 Kotlin 反射；仅排除其内置类型资源，不裁剪标准库代码。
+        variant.packaging.resources.excludes.add("**/*.kotlin_builtins")
+
+        val signing = android.signingConfigs.getByName("delivery")
+        if (signing.storeFile != null && signing.storePassword != null &&
+            signing.keyAlias != null && signing.keyPassword != null) {
+            val capitalizedName = variant.name.replaceFirstChar { it.uppercaseChar() }
+            val buildToolsVersion = android.buildToolsVersion
+            val sdkBuildTools = sdkComponents.sdkDirectory.map { it.dir("build-tools/$buildToolsVersion") }
+            val optimizeApk = tasks.register<OptimizeStandardApk>("optimize${capitalizedName}Apk") {
+                optimizerDirectory.set(rootProject.layout.projectDirectory.dir("tools/apk-optimizer"))
+                buildToolsDirectory.set(sdkBuildTools)
+                wheelCacheDirectory.set(gradle.gradleUserHomeDir.resolve("caches/hongguotv/zopfli"))
+                minimumSdk.set(variant.minSdk.apiLevel)
+                keyStoreFile.fileValue(signing.storeFile!!)
+                keyAlias.set(signing.keyAlias!!)
+                storePassword.set(signing.storePassword!!)
+                keyPassword.set(signing.keyPassword!!)
+            }
+            // 交付、导出和后续消费均使用重新对齐、签名后的同一制品。
+            val transformation = variant.artifacts.use(optimizeApk)
+                .wiredWithDirectories(OptimizeStandardApk::getInputApks, OptimizeStandardApk::getOutputApks)
+                .toTransformMany(SingleArtifact.APK)
+            optimizeApk.configure { transformationRequest.set(transformation) }
+        }
     }
     onVariants(selector().withFlavor("compatibility" to "standard")) { variant ->
         val capitalizedName = variant.name.replaceFirstChar { it.uppercaseChar() }

@@ -218,6 +218,10 @@ bash scripts/publish-tv-release.sh
 
 Release 构建启用 R8 代码压缩和资源裁剪，播放器只保留普通 MP4 与分片 MP4 提取器。Glide 4.16.0 的默认组件注册由 R8 规则移除，静态封面所需的网络、解码和磁盘缓存组件在 `ArtworkGlideModule` 中显式注册；升级 Glide 时需同步维护该模块与 `app/proguard-rules.pro` 中的方法签名。
 
+AGP 8.12.2 启用 R8 代码与资源联合裁剪。标准 Release 额外排除未使用的 Kotlin 内置元数据，并裁剪 Media3 设计预览分支。拥有完整正式签名配置时，标准版通过 `tools/apk-optimizer/optimize.py` 无损重压 OkHttp 公共后缀表和 APK Deflate 条目，再执行 `zipalign` 与原证书重新签名；交付前检查解压内容、签名方案及证书均保持一致。原有 Android 5 兼容包签名及原生库配置保持不变。
+
+无损重压使用固定版本的 Zopfli，构建时按 `tools/apk-optimizer/zopfli-wheels.json` 获取并校验二进制轮子，缓存于 Gradle 用户目录，不要求全局安装 Python 依赖。未配置完整正式签名的 Release 保留原有制品流程。其他 Python 平台可预装 `zopfli==0.2.3.post1` 后构建。
+
 ## 工程结构与技术栈
 
 ### 工程结构
@@ -247,7 +251,7 @@ Release 构建启用 R8 代码压缩和资源裁剪，播放器只保留普通 M
 | 播放 | AndroidX Media3 / ExoPlayer 1.8.0 |
 | 网络 | OkHttp 4.12.0 / Okio；Android 使用系统 `org.json` |
 | 图片 | Glide 4.16.0，封面内存 / 磁盘缓存、列表预加载与位图池 |
-| 构建 | Android Gradle Plugin 8.11.0、Gradle Wrapper 8.14.3、Kotlin 2.1.20、JVM 17 |
+| 构建 | Android Gradle Plugin 8.12.2、Gradle Wrapper 8.14.3、Kotlin 2.1.20、JVM 17 |
 | 兼容处理 | `desugar_jdk_libs_nio`；Media3 解码器回退和特定旧款电视输出窗口兼容处理 |
 
 ## 数据与隐私

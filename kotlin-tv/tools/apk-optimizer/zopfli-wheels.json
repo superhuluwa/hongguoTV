@@ -1,0 +1,69 @@
+{
+  "version": "0.2.3.post1",
+  "wheels": {
+    "cp310/linux-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/74/b5/720b8a6a0a103caee1c10deb52139ba25aa0b37263cd423521bc6c416ce2/zopfli-0.2.3.post1-cp310-cp310-manylinux_2_12_x86_64.manylinux2010_x86_64.whl",
+      "sha256": "f7d69c1a7168ad0e9cb864e8663acb232986a0c9c9cb9801f56bf6214f53a54d"
+    },
+    "cp310/linux-aarch64": {
+      "url": "https://files.pythonhosted.org/packages/e7/a6/74f03eb4c0243bc418634ebdceb4715a28db8ab281c89cde1b7d2c243c13/zopfli-0.2.3.post1-cp310-cp310-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+      "sha256": "6c2d2bc8129707e34c51f9352c4636ca313b52350bbb7e04637c46c1818a2a70"
+    },
+    "cp310/darwin": {
+      "url": "https://files.pythonhosted.org/packages/95/5b/7f21751e0da525a78a0269600c1d45dee565f9f0a9f875e1374b00778a82/zopfli-0.2.3.post1-cp310-cp310-macosx_10_9_universal2.whl",
+      "sha256": "e0137dd64a493ba6a4be37405cfd6febe650a98cc1e9dca8f6b8c63b1db11b41"
+    },
+    "cp310/win32-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/2c/f5/6b750c8326c00c46e486c180efb0f2d23cd0e43ecf8e0c9947586dda664a/zopfli-0.2.3.post1-cp310-cp310-win_amd64.whl",
+      "sha256": "0cc20b02a9531559945324c38302fd4ba763311632d0ec8a1a0aa9c10ea363e6"
+    },
+    "cp311/linux-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/2f/8b/5ab8c4c6db2564a0c3369e584090c101ffad4f9d0a39396e0d3e80c98413/zopfli-0.2.3.post1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "e63d558847166543c2c9789e6f985400a520b7eacc4b99181668b2c3aeadd352"
+    },
+    "cp311/linux-aarch64": {
+      "url": "https://files.pythonhosted.org/packages/57/48/217c7bd720553d9e68b96926c02820e8b6184ef6dbac937823abad85b154/zopfli-0.2.3.post1-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+      "sha256": "37d011e92f7b9622742c905fdbed9920a1d0361df84142807ea2a528419dea7f"
+    },
+    "cp311/darwin": {
+      "url": "https://files.pythonhosted.org/packages/92/6d/c8224a8fc77c1dff6caaa2dc63794a40ea284c82ac20030fb2521092dca6/zopfli-0.2.3.post1-cp311-cp311-macosx_10_9_universal2.whl",
+      "sha256": "518f1f4ed35dd69ce06b552f84e6d081f07c552b4c661c5312d950a0b764a58a"
+    },
+    "cp311/win32-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/e6/cc/07119cba00db12d7ef0472637b7d71a95f2c8e9a20ed460d759acd274887/zopfli-0.2.3.post1-cp311-cp311-win_amd64.whl",
+      "sha256": "81c341d9bb87a6dbbb0d45d6e272aca80c7c97b4b210f9b6e233bf8b87242f29"
+    },
+    "cp312/linux-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/ed/4d/7f6820af119c4fec6efaf007bffee7bc9052f695853a711a951be7afd26b/zopfli-0.2.3.post1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "9ba214f4f45bec195ee8559651154d3ac2932470b9d91c5715fc29c013349f8c"
+    },
+    "cp312/linux-aarch64": {
+      "url": "https://files.pythonhosted.org/packages/ab/8a/3ab8a616d4655acf5cf63c40ca84e434289d7d95518a1a42d28b4a7228f8/zopfli-0.2.3.post1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+      "sha256": "8d5ab297d660b75c159190ce6d73035502310e40fd35170aed7d1a1aea7ddd65"
+    },
+    "cp312/darwin": {
+      "url": "https://files.pythonhosted.org/packages/3f/ce/b6441cc01881d06e0b5883f32c44e7cc9772e0d04e3e59277f59f80b9a19/zopfli-0.2.3.post1-cp312-cp312-macosx_10_13_universal2.whl",
+      "sha256": "3f0197b6aa6eb3086ae9e66d6dd86c4d502b6c68b0ec490496348ae8c05ecaef"
+    },
+    "cp312/win32-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/29/e6/c98912fd3a589d8a7316c408fd91519f72c237805c4400b753e3942fda0b/zopfli-0.2.3.post1-cp312-cp312-win_amd64.whl",
+      "sha256": "4e50ffac74842c1c1018b9b73875a0d0a877c066ab06bf7cccbaa84af97e754f"
+    },
+    "cp313/linux-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/41/31/46670fc0c7805d42bc89702440fa9b73491d68abbc39e28d687180755178/zopfli-0.2.3.post1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "a53b18797cdef27e019db595d66c4b077325afe2fd62145953275f53d84ce40c"
+    },
+    "cp313/linux-aarch64": {
+      "url": "https://files.pythonhosted.org/packages/9e/91/89f07c8ea3c9bc64099b3461627b07a8384302235ee0f357eaa86f98f509/zopfli-0.2.3.post1-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+      "sha256": "6617fb10f9e4393b331941861d73afb119cd847e88e4974bdbe8068ceef3f73f"
+    },
+    "cp313/darwin": {
+      "url": "https://files.pythonhosted.org/packages/2b/24/0e552e2efce9a20625b56e9609d1e33c2966be33fc008681121ec267daec/zopfli-0.2.3.post1-cp313-cp313-macosx_10_13_universal2.whl",
+      "sha256": "ecb7572df5372abce8073df078207d9d1749f20b8b136089916a4a0868d56051"
+    },
+    "cp313/win32-x86_64": {
+      "url": "https://files.pythonhosted.org/packages/2f/c6/49b27570923956d52d37363e8f5df3a31a61bd7719bb8718527a9df3ae5f/zopfli-0.2.3.post1-cp313-cp313-win_amd64.whl",
+      "sha256": "a86eb88e06bd87e1fff31dac878965c26b0c26db59ddcf78bb0379a954b120de"
+    }
+  }
+}

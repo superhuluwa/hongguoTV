@@ -16,7 +16,7 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/** 跳过 Media3 1.8.0 内置控制器的创建，使 R8 可裁剪控制器相关代码和资源。 */
+/** 跳过 Media3 1.8.0 内置控制器及设计预览，使 R8 可裁剪无用界面代码和资源。 */
 public abstract class Media3UnusedController
         implements AsmClassVisitorFactory<InstrumentationParameters.None> {
     private static final String PLAYER_VIEW = "androidx/media3/ui/PlayerView";
@@ -44,6 +44,7 @@ public abstract class Media3UnusedController
                     @Override
                     public void visitEnd() {
                         skipControllerLookups(this);
+                        skipEditMode(this);
                         constructorPatched = true;
                         accept(method);
                     }
@@ -82,5 +83,23 @@ public abstract class Media3UnusedController
             constructor.instructions.set(id, new InsnNode(Opcodes.POP));
             constructor.instructions.set(lookup, new InsnNode(Opcodes.ACONST_NULL));
         }
+    }
+
+    private static void skipEditMode(MethodNode constructor) {
+        List<MethodInsnNode> lookups = new ArrayList<>(1);
+        for (AbstractInsnNode instruction : constructor.instructions) {
+            if (instruction instanceof MethodInsnNode lookup && lookup.getOpcode() == Opcodes.INVOKEVIRTUAL
+                    && (PLAYER_VIEW.equals(lookup.owner) || "android/view/View".equals(lookup.owner))
+                    && "isInEditMode".equals(lookup.name) && "()Z".equals(lookup.desc)) {
+                lookups.add(lookup);
+            }
+        }
+        if (lookups.size() != 1) {
+            throw new IllegalStateException("Media3 设计预览分支已变化，请更新标准版界面裁剪");
+        }
+        // 只处理正式包的 PlayerView 构造函数，保留 Debug 的布局预览能力。
+        InsnNode pop = new InsnNode(Opcodes.POP);
+        constructor.instructions.set(lookups.get(0), pop);
+        constructor.instructions.insert(pop, new InsnNode(Opcodes.ICONST_0));
     }
 }
