@@ -1,6 +1,6 @@
 # 请求签名与匿名设备
 
-更新日期：2026-11-16。
+更新日期：2026-12-18。
 
 红果TV 默认使用本地算法。在「设置 → 算法模式」中可打开选择弹框，选择本地计算、远程计算-unidbg、
 远程计算-frida，或通过「＋ 自定义算法」添加名称与地址。自定义项会追加到算法列表，并参与一键检测；
@@ -10,6 +10,27 @@
 openhongguo-signer（unidbg 内运行 `libmetasec_ml.so`），设备档案仍由本机注册。
 内置两种远程模式和自定义算法都跳过本机 V5 播放取址路由（`usesLocalPlaybackAlgorithm = false`）。
 自定义算法使用与远程计算-unidbg 相同的 openhongguo-signer `/feature-hash` 协议，但地址由用户填写。
+
+## 内置远程算法的主服务转发
+
+内置算法统一访问主服务 `https://hg.678120.cn:8888`，不再直连旧的公网签名端口。
+主服务仓库为 [hongguoServer](https://gitee.com/wangjing71/hongguoServer)，只开放以下固定转发接口：
+
+| 主服务接口 | 内网接口 |
+| --- | --- |
+| `GET /api/v1/signers/unidbg/ready` | `GET http://192.168.3.77:8006/ready` |
+| `POST /api/v1/signers/unidbg/feature-hash` | `POST http://192.168.3.77:8006/feature-hash` |
+| `GET /api/v1/signers/frida/info` | `GET http://192.168.3.83:8902/info` |
+| `POST /api/v1/signers/frida/sign` | `POST http://192.168.3.83:8902/sign` |
+
+内网根地址分别通过主服务的 `SIGNING_UNIDBG_URL`、`SIGNING_FRIDA_URL` 配置。
+unidbg 开启鉴权时，主服务使用 `SIGNING_UNIDBG_TOKEN` 发送 `X-Signer-Token`，客户端无需保存内网凭据。
+转发保留 JSON 请求体原始字节和上游响应状态，不转发客户端 Cookie 或管理会话，不缓存签名，
+不接受客户端指定转发目标，也不跟随上游重定向。POST 请求体最多 1 MiB；内网连接失败返回 502，
+请求超时返回 504。现有 `body_hex`、`body_base64` 和签名响应格式保持兼容。
+
+应先部署主服务的转发接口，再发布使用新入口的客户端。此签名入口不复用更新和统计的路由状态；
+本地算法、自定义算法地址和实际业务请求的目标地址保持各自原有行为。
 
 ## 组件
 

@@ -23,11 +23,11 @@ import org.json.JSONObject
  *
  * 服务接口见 openhongguo-signer：`POST /feature-hash`
  * 请求 `{"url": "...", "body_hex": "..."}`，返回 `{"headers": {...}}`。
- * 服务在 `SIGNER_TOKEN` 非空时要求 `X-Signer-Token` 头。
+ * 内置服务经主服务转发，内网服务的鉴权凭据由主服务配置；直连自定义服务时可传入 token。
  */
 open class UnidbgSigner(
     endpoint: String = DEFAULT_ENDPOINT,
-    /** 与服务端 `SIGNER_TOKEN` 一致；留空表示服务未开启鉴权。 */
+    /** 直连签名服务时使用的 token；内置主服务转发由后端配置鉴权。 */
     private val token: String = DEFAULT_TOKEN,
     private val transport: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(CookieJar.NO_COOKIES)
@@ -40,14 +40,8 @@ open class UnidbgSigner(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RemoteSigner(http = transport, store = store, clock = clock) {
     companion object {
-        /** 局域网内部署的签名服务；端口为宿主机映射端口。 */
-        /**
-         * 菜鸡公网签名服务地址。
-         *
-         * 链路：公网 8028 → 飞牛 frpc-caiji → 局域网 192.168.3.83:9876（openhongguo-signer）。
-         * 与 frida 模式共用同一台转发服务器，只是端口不同。
-         */
-        private const val DEFAULT_ENDPOINT = "http://taihe.678120.cn:8028"
+        /** 内置远程算法统一通过主服务的 HTTPS 接口访问内网签名服务。 */
+        private const val DEFAULT_ENDPOINT = "${AppServiceEndpoints.PRIMARY}/api/v1/signers/unidbg"
         private const val DEFAULT_TOKEN = ""
 
         /** 签名服务返回的签名头，全部小写比较。 */

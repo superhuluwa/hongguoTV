@@ -26,7 +26,8 @@ class FridaSigner(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : RemoteSigner(http = transport) {
     companion object {
-        private const val DEFAULT_ENDPOINT = "http://taihe.678120.cn:8056"
+        /** 设备资料与签名请求均由主服务转发到内网 Android 签名服务。 */
+        private const val DEFAULT_ENDPOINT = "${AppServiceEndpoints.PRIMARY}/api/v1/signers/frida"
         private val SIGNATURE_HEADERS = setOf(
             "x-gorgon", "x-khronos", "x-argus", "x-ladon", "x-medusa", "x-helios",
         )
