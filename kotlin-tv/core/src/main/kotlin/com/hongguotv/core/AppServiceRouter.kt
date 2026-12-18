@@ -7,10 +7,16 @@ import java.io.IOException
 
 /** 更新、下载、启动上报和心跳共用的服务入口。 */
 object AppServiceEndpoints {
-    const val PRIMARY = "http://taihe.678120.cn:8008"
+    const val PRIMARY = "https://hg.678120.cn:8888"
     const val BACKUP = "http://123.57.172.104"
 
-    private val origins = listOf(PRIMARY, BACKUP, "http://192.168.3.77:8008").map { it.toHttpUrl() }
+    // 兼容服务端仍返回旧入口的安装包链接，下载时改写为当前线路地址。
+    private val origins = listOf(
+        PRIMARY,
+        BACKUP,
+        "http://taihe.678120.cn:8008",
+        "http://192.168.3.77:8008",
+    ).map { it.toHttpUrl() }
     private val apkPath = Regex("^/api/v1/releases/[0-9]+/apk/?$")
 
     fun normalize(endpoint: String?): String = if (endpoint == BACKUP) BACKUP else PRIMARY

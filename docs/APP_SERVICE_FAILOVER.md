@@ -1,7 +1,8 @@
 # App 更新与统计服务主备切换
 
-主入口为 `http://taihe.678120.cn:8008`，备用入口为 `http://123.57.172.104`。
+主入口为 `https://hg.678120.cn:8888`，备用入口为 `http://123.57.172.104`。
 两条公网链路连接同一个本地 `hongguo-server`（宿主机 `8008` 端口），共用版本、APK 和统计数据；备用链路用于绕过主入口故障。
+更新检查、APK 下载、启动统计、心跳和恢复探测统一使用新主入口。服务端若仍返回迁移前的主入口或局域网 APK 地址，客户端会按当前线路改写，保留原路径和查询参数。
 
 ## FRP 映射
 
@@ -20,7 +21,7 @@ docker exec frpc /usr/bin/frpc reload -c /etc/frp/frpc.ini
 
 更新使用独立的 `AppUpdateConnection` 和 SharedPreferences `app-update-routing-v2`，默认来源顺序为：
 
-1. 自有主入口 `http://taihe.678120.cn:8008`。
+1. 自有主入口 `https://hg.678120.cn:8888`。
 2. 自有备用入口 `http://123.57.172.104`。
 3. GitHub 直连。
 4. `ghfast.top` 镜像。
