@@ -8,7 +8,6 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -372,7 +371,11 @@ class PhoneEpisodeSheet(
             button.setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         if (!wasVisible || revealSelection) OneShotPreDrawListener.add(seasonScroll) {
-            buttons.firstOrNull { it.isSelected }?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height), true) }
+            buttons.firstOrNull { it.isSelected }?.let { button ->
+                // 布局完成后按按钮中心定位，首尾位置由滚动容器限制在有效范围内。
+                val viewportWidth = seasonScroll.width - seasonScroll.paddingLeft - seasonScroll.paddingRight
+                seasonScroll.scrollTo(button.left + button.width / 2 - viewportWidth / 2, 0)
+            }
         }
     }
 
