@@ -107,6 +107,19 @@ class OpenHongguoRequestSigningTest {
         assertTrue(decode64(player.headers.getValue("x-argus")).size > 4)
     }
 
+    @Test fun generalSignPreservesBusinessLoginFlagOverProfileValue() {
+        val store = InMemorySignerProfileStore().apply {
+            save(SignerProfile(VendorConstants.device + mapOf(
+                "device_id" to "1905892595378490", "iid" to "1905892595382586", "user_is_login" to "0",
+            ), VendorConstants.APP_UA))
+        }
+        val signer = RemoteSigner(store = store)
+        for (login in listOf("1", "0")) {
+            val signed = signer.sign("https://example.com/reading/bookapi/plan/v1/", mapOf("user_is_login" to login))
+            assertEquals(login, signed.url.toHttpUrl().queryParameter("user_is_login"))
+        }
+    }
+
     @Test fun emulatorLayoutFallsBackTo0800FlagsWhenDeviceTypeAbsent() {
         val values = mapOf("device_id" to "1234567890123456", "version_name" to "7.3.9.32")
         val profile = SignerProfile(values, RemoteSigner.DEFAULT_USER_AGENT)

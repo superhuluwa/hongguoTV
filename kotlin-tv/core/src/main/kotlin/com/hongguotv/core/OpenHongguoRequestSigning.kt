@@ -50,7 +50,7 @@ internal object OpenHongguoRequestSigning {
         val ordered = linkedMapOf<String, String>()
         for (key in deviceKeys) values[key]?.let { ordered[key] = it }
         for ((key, value) in values) {
-            if (key !in ordered && key !in setOf("ts", "_rticket", "user_is_login")) ordered[key] = value
+            if (key !in ordered && key !in setOf("ts", "_rticket")) ordered[key] = value
         }
         val bodyMd5 = body?.let { digest("MD5", it) } ?: ByteArray(16)
         val entropy = drawEntropy(nowMillis, random)
