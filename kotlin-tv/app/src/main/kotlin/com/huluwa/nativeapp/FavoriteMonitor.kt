@@ -94,7 +94,8 @@ class FavoriteMonitor(private val library: Library, source: ContentRepository, p
             job = worker.submit {
                 if (ticket != epoch) return@submit
                 val result = runCatching { owned.run {
-                    if (reservation) repository.reservationUpdate(item) else repository.detail(item.id, refreshMain = true)
+                    if (reservation) repository.reservationUpdate(item, autoSwitchAlgorithm = false)
+                    else repository.detail(item.id, refreshMain = true, autoSwitchAlgorithm = false)
                 } }
                 main.post {
                     if (ticket != epoch) return@post

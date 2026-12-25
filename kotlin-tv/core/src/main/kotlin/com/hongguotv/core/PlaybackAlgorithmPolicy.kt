@@ -131,6 +131,26 @@ class PlaybackAlgorithmPolicy(
         return change != null || unavailable != null
     }
 
+    /**
+     * 剧集详情等内容请求的完整失败：只在自动模式按取址相同的阈值降级。
+     * 手动模式下内容请求失败不累计弹窗计数，避免详情页后台触发“播放取址失败”诊断框。
+     */
+    fun contentFailed(attempt: PlaybackAlgorithmAttempt? = null): Boolean {
+        var change: PlaybackAlgorithmChange? = null
+        synchronized(lock) {
+            if (!auto) return false
+            if (attempt != null && (!matches(attempt) || attempt.sequence <= successWatermark)) return false
+            val algorithm = selected ?: return false
+            if (algorithm == PlaybackAlgorithm.LOCAL && ++failureCount < FAILURE_LIMIT) return false
+            coolDown(algorithm)
+            val next = ORDER.dropWhile { it != algorithm }.drop(1).firstOrNull { available(it) }
+            if (next != null) change = switchTo(next, "剧集信息请求失败，自动降级")
+            else revision++
+        }
+        notifyChange(change)
+        return change != null
+    }
+
     /** 本地探测一轮最多三次，分别等待二秒和四秒；整轮失败后冷却五分钟，全局单飞。 */
     internal fun recover(probe: (PlaybackAlgorithmAttempt) -> Boolean): java.util.concurrent.Future<*>? {
         var preference = 0L

@@ -71,6 +71,8 @@ class SearchSessionExpiredException: IOException("搜索结果已过期，请从
 class UnplayableVideoException(message: String, val diagnostic: String = ""): IOException(message)
 /** 播放信息接口返回了 HTTP 200 空体；已按有界退避重读仍未成功。 */
 class EmptyPlaybackResponseException: IOException("播放接口暂时返回空响应，请稍后重试")
+/** 签名内容接口返回 HTTP 200 空体；详情主链路据此触发自动算法降级。 */
+class ContentEmptyResponseException: IOException("接口返回空响应，本机匿名设备可能已被限制，请稍后重试")
 /** 播放接口返回了非空错误码；合集分集在普通语义下正是回 101000。 */
 class ServiceException(val code: Int): IOException("播放接口暂不可用（错误码 $code）")
 
@@ -144,9 +146,9 @@ open class ContentRepository(
 
     /** [signed] 非空时用本机签名给出的地址与请求头；为空时按普通网页请求处理。 */
     private fun text(url: String, signed: SignedRequest?, transport: OkHttpClient = http,
-        authenticated: Boolean = false): String {
+        authenticated: Boolean = false, userAgent: String? = null): String {
         val request = Request.Builder().url(signed?.url ?: url).header("Accept-Language","zh-CN,zh;q=0.9")
-        request.header("User-Agent", if (signed != null) activeSigner.profile().userAgent else VendorConstants.VIDEO_UA)
+        request.header("User-Agent", userAgent ?: if (signed != null) activeSigner.profile().userAgent else VendorConstants.VIDEO_UA)
         signed?.headers?.forEach { (k,v) -> request.header(k,v) }
         signed?.body?.let { request.post(it.toRequestBody("application/json; charset=utf-8".toMediaType())) }
         return RequestScope.execute(transport.newCall(request.build())) { response ->
@@ -158,9 +160,10 @@ open class ContentRepository(
             while(out.size()<=16*1024*1024) { val n=input.read(buffer); if(n<0) break; out.write(buffer,0,n) }; val bytes=out.toByteArray()
             if(bytes.size > 16*1024*1024) throw IOException("内容响应过大")
             // 受保护接口对「平台不认的设备身份」只回 HTTP 200 + 空体，这里给出可行动的提示。
-            if(bytes.isEmpty()) throw IOException(
-                if (signed != null) "接口返回空响应，本机匿名设备可能已被限制，请稍后重试"
-                else "接口响应为空，请稍后重试")
+            if(bytes.isEmpty()) {
+                if (signed != null) throw ContentEmptyResponseException()
+                throw IOException("接口响应为空，请稍后重试")
+            }
             String(bytes,Charsets.UTF_8)
         }
     }
@@ -912,10 +915,10 @@ open class ContentRepository(
     private fun isAlbumEpisode(id: String): Boolean = synchronized(albumEpisodes) { id in albumEpisodes }
 
     /** 仅请求一次主接口；推荐、系列剧由页面展示后再补齐。 */
-    fun seriesDetail(id: String, refresh: Boolean = false): Detail {
+    fun seriesDetail(id: String, refresh: Boolean = false, autoSwitchAlgorithm: Boolean = true): Detail {
         require(id.matches(Regex("[0-9]{1,30}")))
         if (!refresh) cachedDetail(id)?.let { return it }
-        val main=fetchSeriesDetail(id)
+        val main=fetchSeriesDetail(id, autoSwitchAlgorithm)
         val result=Detail(main.series,main.episodes,social=main.social)
         return synchronized(detailCache) {
             detailCache[id]?.takeIf { !refresh && clock()-it.at<DETAIL_CACHE_TTL }?.detail ?: result.also {
@@ -926,7 +929,7 @@ open class ContentRepository(
     }
 
     /** 官方预约详情：单部请求携带预告类型，主信息与系列、推荐等辅助请求分开。 */
-    fun reservationDetail(series: Series, refresh: Boolean = false): Detail {
+    fun reservationDetail(series: Series, refresh: Boolean = false, autoSwitchAlgorithm: Boolean = true): Detail {
         require(SeasonSnapshot.validId(series.id))
         if (!refresh) synchronized(detailCache) {
             detailCache[series.id]?.takeIf { clock() - it.at in 0..30_000L }?.let { return it.detail }
@@ -942,9 +945,9 @@ open class ContentRepository(
         // 官方字段可选；旧缓存没有类型时由服务端按 ID 识别，不猜测短剧或漫剧。
         if (contentType != null) body.put("content_type", contentType)
         val video = signedJson("$API/novel/player/video_detail/v1/", emptyMap(),
-            body.toString().toByteArray(Charsets.UTF_8), detailHttp)
+            body.toString().toByteArray(Charsets.UTF_8), detailHttp, autoSwitchAlgorithm)
             .optJSONObject("data")?.optJSONObject("video_data") ?: throw IOException("预约详情暂不可用")
-        val payload = parseSeriesDetail(series.id, video, resolveSchedule = false)
+        val payload = parseSeriesDetail(series.id, video, resolveSchedule = false, autoSwitchAlgorithm = autoSwitchAlgorithm)
         val schedule = if (payload.episodes.isEmpty()) payload.series.release ?: series.release else null
         val current = payload.series.copy(
             release = schedule,
@@ -966,21 +969,21 @@ open class ContentRepository(
     }
 
     /** 已到排期的本机预约先确认正式分集，查不到时继续展示预告。 */
-    fun reservationDetailForDisplay(series: Series, reserved: Boolean): Detail {
+    fun reservationDetailForDisplay(series: Series, reserved: Boolean, autoSwitchAlgorithm: Boolean = true): Detail {
         val checkPublished = reserved && series.release?.isPending(clock()) != true
         if (checkPublished) {
             try {
-                val updated = reservationUpdate(series)
+                val updated = reservationUpdate(series, autoSwitchAlgorithm)
                 if (updated.episodes.isNotEmpty()) return updated
             } catch (_: IOException) {
                 RequestScope.current()?.ensureActive()
             }
         }
-        return reservationDetail(series, refresh = checkPublished)
+        return reservationDetail(series, refresh = checkPublished, autoSwitchAlgorithm = autoSwitchAlgorithm)
     }
 
     /** 本机预约只读查新：先查原编号，再从公开系列和搜索中关联正式作品。 */
-    fun reservationUpdate(series: Series): Detail {
+    fun reservationUpdate(series: Series, autoSwitchAlgorithm: Boolean = true): Detail {
         require(SeasonSnapshot.validId(series.id))
         val scope = RequestScope.current()?.child(25_000) ?: RequestScope(25_000)
         try {
@@ -995,14 +998,14 @@ open class ContentRepository(
                     null
                 }
                 // 查新不带预告类型，避免把已经上线的同一编号继续锁定在预告详情。
-                val original = read { seriesDetail(series.id, refresh = true) }
+                val original = read { seriesDetail(series.id, refresh = true, autoSwitchAlgorithm = autoSwitchAlgorithm) }
                 if (original?.episodes?.isNotEmpty() == true) return@run original
                 val attempted = mutableSetOf(series.id)
                 fun resolve(candidates: List<Series>, sameSeries: Boolean = false): Detail? {
                     val matching = candidates.filter { it.id !in attempted && !it.upcoming }
                     val candidate = ReservationMatch.select(series, matching, sameSeries) ?: return null
                     attempted += candidate.id
-                    return read { seriesDetail(candidate.id, refresh = true) }
+                    return read { seriesDetail(candidate.id, refresh = true, autoSwitchAlgorithm = autoSwitchAlgorithm) }
                         ?.takeIf { it.episodes.isNotEmpty() && ReservationMatch.matches(series, it.series, sameSeries) }
                 }
                 val seasons = read { planSeasons(series.id) }.orEmpty()
@@ -1022,8 +1025,8 @@ open class ContentRepository(
     }
 
     /** 完整详情保留给补季、收藏更新等需要系列信息的调用方。 */
-    fun detail(id: String, refreshSeasons: Boolean = false, onSeasons: ((List<Series>) -> Unit)? = null, refreshMain: Boolean = false): Detail {
-        val main=seriesDetail(id, refresh=refreshMain)
+    fun detail(id: String, refreshSeasons: Boolean = false, onSeasons: ((List<Series>) -> Unit)? = null, refreshMain: Boolean = false, autoSwitchAlgorithm: Boolean = true): Detail {
+        val main=seriesDetail(id, refresh=refreshMain, autoSwitchAlgorithm=autoSwitchAlgorithm)
         val needsExtras=needsDetailExtras(id)
         if(!needsExtras && !refreshSeasons) return cachedDetail(id) ?: main
         val fetchExtras=needsExtras && main.episodes.isNotEmpty()
@@ -1077,7 +1080,7 @@ open class ContentRepository(
     private data class SeriesPayload(val series: Series, val episodes: List<String>, val social: SeriesSocial)
 
     /** `POST /novel/player/multi_video_detail/v1/`：详情与整份分集列表。 */
-    private fun fetchSeriesDetail(id: String): SeriesPayload {
+    private fun fetchSeriesDetail(id: String, autoSwitchAlgorithm: Boolean = true): SeriesPayload {
         val body = JSONObject()
             .put("series_id", id)
             .put("biz_param", JSONObject()
@@ -1089,16 +1092,16 @@ open class ContentRepository(
                 .put("source", 4)
                 .put("video_id_type", 1))
             .toString().toByteArray(Charsets.UTF_8)
-        val data = signedJson("$API/novel/player/multi_video_detail/v1/", emptyMap(), body, detailHttp)
+        val data = signedJson("$API/novel/player/multi_video_detail/v1/", emptyMap(), body, detailHttp, autoSwitchAlgorithm)
         // multi_video_detail 按 series_id 包装每部剧，真正的卡片与分集在其 video_data 内。
         val v = data.optJSONObject("data")?.optJSONObject(id)?.optJSONObject("video_data")
             ?: throw IOException("剧集详情暂不可用")
-        return parseSeriesDetail(id, v)
+        return parseSeriesDetail(id, v, autoSwitchAlgorithm = autoSwitchAlgorithm)
     }
 
-    private fun parseSeriesDetail(id: String, v: JSONObject, resolveSchedule: Boolean = true): SeriesPayload {
+    private fun parseSeriesDetail(id: String, v: JSONObject, resolveSchedule: Boolean = true, autoSwitchAlgorithm: Boolean = true): SeriesPayload {
         // 合集卡片的普通详情没有分集，必须读专用目录；搜索、收藏与续播直达共用此入口。
-        if (v.optInt("content_type") == ALBUM_TYPE) return fetchAlbumDetail(id)
+        if (v.optInt("content_type") == ALBUM_TYPE) return fetchAlbumDetail(id, autoSwitchAlgorithm)
         val series = planCardSeries(v)
         if (series.id != id || series.title.isBlank()) throw IOException("剧集详情数据异常")
         // 与第三方参考实现一致：详情有效但尚无分集时仍可展示、收藏；缺失或 null 列表同样视为空。
@@ -1194,10 +1197,63 @@ open class ContentRepository(
         return items
     }
 
-    /** 签名 JSON 请求，统一处理 code != 0 与空响应。 */
-    private fun signedJson(url: String, values: Map<String, String>, body: ByteArray?, transport: OkHttpClient = http): JSONObject {
-        val signed = activeSigner.sign(url, values, body)
-        val raw = text(signed.url, signed, transport)
+    /**
+     * 签名 JSON 请求，统一处理 code != 0 与空响应。
+     * [autoSwitchAlgorithm] 只供详情主接口开启：自动模式下按播放策略做有界重试与降级，
+     * 手动模式、辅助接口和后台任务仍只发一次请求。
+     */
+    private fun signedJson(url: String, values: Map<String, String>, body: ByteArray?, transport: OkHttpClient = http,
+        autoSwitchAlgorithm: Boolean = false): JSONObject {
+        val policy = playbackAlgorithms
+        if (!autoSwitchAlgorithm || policy == null || !policy.isAutomatic) {
+            return signedJsonOnce(activeSigner, url, values, body, transport)
+        }
+        val budgetEnd = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CONTENT_AUTO_BUDGET_MS)
+        return RequestScope.withDeadline(budgetEnd) {
+            val tried = mutableSetOf<PlaybackAlgorithm?>()
+            var lastFailure: Exception? = null
+            var attempts = 0
+            while (true) {
+                RequestScope.ensureActive()
+                RequestScope.current()?.ensureActive()
+                if (RequestScope.remainingMillis()?.let { it <= 0 } == true) {
+                    throw lastFailure ?: java.io.InterruptedIOException("剧集信息请求超时，请稍后重试")
+                }
+                val attempt = policy.nextAddress(tried)
+                    ?: throw lastFailure ?: IOException("剧集信息请求算法正在冷却，请稍后重试")
+                attempts++
+                // 本地只发一次业务请求，远程签名另占排队预算，因此远程单轮预算略宽。
+                val attemptBudget = if (attempt.algorithm == PlaybackAlgorithm.LOCAL) 5_000L else 8_000L
+                try {
+                    val result = RequestScope.withDeadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(attemptBudget)) {
+                        signedJsonOnce(attempt.signer, url, values, body, transport)
+                    }
+                    policy.addressSucceeded(attempt)
+                    return@withDeadline result
+                } catch (problem: Exception) {
+                    if (problem is InterruptedException) Thread.currentThread().interrupt()
+                    RequestScope.ensureActive()
+                    RequestScope.current()?.ensureActive()
+                    // 页面取消或外层总预算耗尽不算算法失败，直接交还原始异常。
+                    if (RequestScope.remainingMillis()?.let { it <= 0 } == true) throw problem
+                    policy.contentFailed(attempt)
+                    // 本地未达到三次阈值时继续本地；切换或冷却后不重复尝试旧远程算法。
+                    if (policy.algorithm != attempt.algorithm || attempt.algorithm != PlaybackAlgorithm.LOCAL) {
+                        tried += attempt.algorithm
+                    }
+                    lastFailure = problem
+                    if (!policy.isAutomatic || attempts >= CONTENT_MAX_ATTEMPTS) throw problem
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw lastFailure ?: IOException("剧集信息请求失败，请稍后重试")
+        }
+    }
+
+    /** 单次详情请求固定使用同一个签名器，签名、设备画像与 UA 不随并发切换混用。 */
+    private fun signedJsonOnce(signer: RemoteSigner, url: String, values: Map<String, String>, body: ByteArray?, transport: OkHttpClient): JSONObject {
+        val signed = signer.sign(url, values, body)
+        val raw = text(signed.url, signed, transport, userAgent = signer.profile().userAgent)
         val data = runCatching { JSONObject(raw) }.getOrElse { throw IOException("接口数据格式异常") }
         val code = data.optString("code", "0")
         if (code.isNotEmpty() && code != "0") throw IOException("接口返回错误（code=$code）")
@@ -1211,12 +1267,12 @@ open class ContentRepository(
     }
 
     /** 合集目录的子作品才是真实分集；单个子作品的 vid 需另发一次批量请求补齐。 */
-    private fun fetchAlbumDetail(id: String): SeriesPayload {
+    private fun fetchAlbumDetail(id: String, autoSwitchAlgorithm: Boolean = true): SeriesPayload {
         val body = JSONObject().put("album_id", id).put("need_video_detail_info", true)
             .put("biz_param", JSONObject().put("caller_scene", "album").put("detail_page_version", 0)
                 .put("source", 22).put("video_id_type", 1).put("need_all_video_definition", false))
         val data = signedJson("$API/novel/player/album_detail/v1/", emptyMap(),
-            body.toString().toByteArray(Charsets.UTF_8), detailHttp).optJSONObject("data")
+            body.toString().toByteArray(Charsets.UTF_8), detailHttp, autoSwitchAlgorithm).optJSONObject("data")
             ?: throw IOException("合集详情暂不可用")
         val album = data.optJSONObject("album_data") ?: throw IOException("合集详情数据异常")
         val albumId = album.str("album_id_str").ifBlank { album.str("album_id") }
@@ -1238,7 +1294,7 @@ open class ContentRepository(
         for (batch in missing.chunked(20)) {
             body.put("series_ids", JSONArray(batch.map { it.toLong() }))
             val extra = signedJson("$API/novel/player/album_detail/v1/", emptyMap(),
-                body.toString().toByteArray(Charsets.UTF_8), detailHttp)
+                body.toString().toByteArray(Charsets.UTF_8), detailHttp, autoSwitchAlgorithm)
                 .optJSONObject("data")?.optJSONObject("video_detail_data")
                 ?: throw IOException("合集分集暂不可用")
             for (seriesId in batch) details.put(seriesId, extra.optJSONObject(seriesId))
@@ -2238,6 +2294,9 @@ open class ContentRepository(
         private const val PLAYER_PATH="/novel/player/video_model/v1/"
         // 推荐、系列剧与评分在主详情显示后并行补齐，共享两秒预算。
         private const val DETAIL_AUX_TIMEOUT=2_000L
+        // 详情自动降级总预算与播放一致；本地三轮 5 秒后仍给 unidbg 留出完整签名与请求时间。
+        private const val CONTENT_AUTO_BUDGET_MS=25_000L
+        private const val CONTENT_MAX_ATTEMPTS=5
         private const val DETAIL_CACHE_TTL=600_000L
         // 网站搜索混合两类内容：video_data.genre 205 是漫剧，203 是短剧
         // （2026-10-13 用站点自带的漫剧热播榜与短剧分类列表逐条核对确认）。

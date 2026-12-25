@@ -498,7 +498,7 @@ internal class TvHomePlayback(
                 val result = request.run {
                     val data = hintEpisode?.let { first ->
                         Detail(next.copy(badge = if (hintCount > 0) "共 $hintCount 集" else next.badge), listOf(first))
-                    } ?: repository().seriesDetail(next.id)
+                    } ?: repository().seriesDetail(next.id, autoSwitchAlgorithm = false)
                     if (data.episodes.isEmpty()) throw java.io.IOException("暂无可播放剧集")
                     val savedIndex = data.episodes.indexOf(remembered?.episodeId).coerceAtLeast(0)
                     val id = data.episodes[savedIndex]

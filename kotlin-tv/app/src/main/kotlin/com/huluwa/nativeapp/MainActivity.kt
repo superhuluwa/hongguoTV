@@ -3904,7 +3904,7 @@ class MainActivity: Activity() {
         detailExtrasJob=io.submit {
             val result=runCatching { scope.run {
                 if(initial.episodes.isEmpty() && initial.series.upcoming) {
-                    val primary=runCatching { repository.reservationDetailForDisplay(initial.series,reserved) }.getOrNull()
+                    val primary=runCatching { repository.reservationDetailForDisplay(initial.series,reserved,autoSwitchAlgorithm=false) }.getOrNull()
                     scope.ensureActive()
                     if(primary!=null) {
                         main.post { applyReservationDetail(primary) }
@@ -3912,7 +3912,7 @@ class MainActivity: Activity() {
                         if(primary.episodes.isNotEmpty()) return@run primary
                     }
                 }
-                val extras=repository.detail(data.series.id,refreshSeasons=true,onSeasons={ rows ->
+                val extras=repository.detail(data.series.id,refreshSeasons=true,autoSwitchAlgorithm=false,onSeasons={ rows ->
                     main.post {
                         if(!active()) return@post
                         val current=detail ?: return@post
@@ -3928,7 +3928,7 @@ class MainActivity: Activity() {
                 val seasons=SeasonSnapshot.merge(initial.sameName+initial.series,extras.sameName+extras.series)
                 val replacement=SeasonSnapshot.publishedReplacement(initial.series,seasons) ?: return@run extras
                 // 系列列表确认换号后，再读取正式分集；无需先收藏预约或重新进入详情。
-                val published=runCatching { repository.seriesDetail(replacement.id,refresh=true) }.getOrNull()
+                val published=runCatching { repository.seriesDetail(replacement.id,refresh=true,autoSwitchAlgorithm=false) }.getOrNull()
                 scope.ensureActive()
                 val resolved=published?.let { loaded -> loaded.copy(series=loaded.series.copy(
                     seasonIndex=loaded.series.seasonIndex.takeIf { it>0 } ?: replacement.seasonIndex)) }

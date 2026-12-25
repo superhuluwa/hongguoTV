@@ -186,8 +186,9 @@ open class RemoteSigner(
     /**
      * 组装查询串与六个签名头。
      *
-     * `_rticket` 从当前毫秒时间开始逐个递增，直到 hash 分支落在可直接计算的分支上。
-     * 分支为 1 时 [hashF13] 走最简单的拼接路径，旧实现同样只支持这一支。
+     * 播放模型接口使用 [OpenHongguoPlaybackSigning]（携带真实 Argus/Ladon）；
+     * 详情、合集、搜索等通用接口使用 [OpenHongguoRequestSigning]（V5 Medusa 真机布局与全零风险标志），
+     * 通过递增 `_rticket` 选择 V5 field 13 支持的摘要分支。
      */
     private fun signQuery(
         url: String,
@@ -201,58 +202,8 @@ open class RemoteSigner(
             val signed = OpenHongguoPlaybackSigning.sign(url, values, body, profile, clock(), random)
             return signed.url to signed.headers
         }
-        val now = clock()
-        val hasBody = body != null
-        val bodyMd5 = if (hasBody) digest("MD5", body!!) else ByteArray(16)
-        var ticket = now
-        var khronos = 0
-        var query = ""
-        // 参考实现遇到「非 1」分支就停止调整；分支 1 由 hashF13 内部另行处理。
-        // 这里保持一致：绝大多数请求第一次就跳出循环，最坏情况退到 32 次后的取值。
-        for (offset in 0L until 32L) {
-            ticket = now + offset
-            khronos = (ticket / 1000).toInt()
-            val merged = linkedMapOf<String, String>()
-            merged.putAll(values)
-            merged["ts"] = khronos.toString()
-            merged["_rticket"] = ticket.toString()
-            query = encodeQuery(merged)
-            val branch = hashBranch(sm3(query.toByteArray(Charsets.UTF_8)), bodyMd5, le32(khronos))
-            if (branch != 1) break
-        }
-        val entropy = drawEntropy(now, random)
-        // x-medusa 哈希的是这个固定主机的地址，不随实际请求主机变化（平台实测如此）。
-        val medusaSource = "https://reading.snssdk.com" + path + "?" + query
-        val headers = linkedMapOf(
-            "Accept" to "application/json; charset=utf-8,application/x-protobuf",
-            "x-xs-from-web" to "0",
-            "x-ss-req-ticket" to ticket.toString(),
-            "x-tt-request-tag" to "t=0;n=0",
-            "sdk-version" to "2",
-            "passport-sdk-version" to "50561",
-            "x-vc-bdturing-sdk-version" to "3.7.2.cn",
-            "x-khronos" to khronos.toString(),
-            "x-ladon" to be32(khronos).base64(),
-            "x-argus" to le32(khronos).base64(),
-            "x-gorgon" to xGorgon(query, body, hasBody, khronos, entropy.gorgonRandom),
-            "x-helios" to assembleHelios(khronos, entropy.heliosRandom),
-            "x-medusa" to assembleMedusa(
-                medusaSource,
-                body,
-                hasBody,
-                khronos,
-                profile.deviceId,
-                profile.versionName.ifBlank { APP_VERSION_NAME },
-                entropy,
-            ),
-            "x-tt-dt" to "",
-        )
-        if (hasBody) {
-            headers["Content-Type"] = "application/json; charset=UTF-8"
-            headers["x-ss-stub"] = digest("MD5", body!!).hex().uppercase()
-        }
-        val base = url.substringBefore('?')
-        return "$base?$query" to headers
+        val signed = OpenHongguoRequestSigning.sign(url, values, body, profile, clock(), random)
+        return signed.url to signed.headers
     }
 
     /** 注册一台匿名设备并把档案写入 [store]。 */

@@ -90,7 +90,7 @@ class OfflineDownloads private constructor(context: Context) {
 
     fun detail(series: Series, done: (Result<Detail>) -> Unit) {
         metadata.execute {
-            val result = runCatching { repository().seriesDetail(series.id) }
+            val result = runCatching { repository().seriesDetail(series.id, autoSwitchAlgorithm = false) }
             main.post { done(result) }
         }
     }
