@@ -3,8 +3,6 @@ package com.huluwa.nativeapp
 
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.widget.Toast
 import android.net.Uri
 import android.os.Build
@@ -58,7 +56,6 @@ object AppUpdateInstaller {
                 partial=temp
                 // 同版本已完整下载并校验过：授权回来重试、取消安装后重试都直接复用，不重下。
                 if(target.exists() && verified(target,update)) {
-                    verifyApkIdentity(activity,target,update)
                     activity.runOnUiThread { onProgress(100,target.length(),target.length()) }
                     activity.runOnUiThread { onDone(target) }
                     return@execute
@@ -106,7 +103,6 @@ object AppUpdateInstaller {
                             val actual=localFile { sha256(temp) }
                             if(!actual.equals(candidate.apkSha256,ignoreCase=true)) throw IOException("APK 哈希校验失败")
                         }
-                        verifyApkIdentity(activity,temp,candidate)
                         check(!target.exists() || target.delete()) { "无法替换已有 APK，请检查应用存储状态" }
                         if(!temp.renameTo(target)) error("无法保存 APK")
                     }
@@ -133,48 +129,7 @@ object AppUpdateInstaller {
         return sha256(file).equals(update.apkSha256,ignoreCase=true)
     }
 
-    /** 安装包必须属于本应用，且与当前版本使用同一组签名证书。 */
-    @Suppress("DEPRECATION")
-    private fun verifyApkIdentity(activity: Activity, file: File, update: AppUpdateInfo) {
-        val manager=activity.packageManager
-        // 部分小米电视的 Android 9 仅在指定旧标志时才会采集安装包证书。
-        val flags=if(Build.VERSION.SDK_INT>=28) {
-            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
-        } else PackageManager.GET_SIGNATURES
-        val candidate=manager.getPackageArchiveInfo(file.absolutePath,flags)
-            ?: error("无法识别更新安装包，已阻止安装")
-        val installed=manager.getPackageInfo(activity.packageName,flags)
-        val code=if(Build.VERSION.SDK_INT>=28) candidate.longVersionCode else candidate.versionCode.toLong()
-        check(candidate.packageName==activity.packageName && code==update.latestVersionCode &&
-            candidate.versionName==update.latestVersionName && code>BuildConfig.VERSION_CODE) {
-            "更新安装包的包名或版本不匹配，已阻止安装"
-        }
-        if(Build.VERSION.SDK_INT>=24 && update.minSdk>0) {
-            check(candidate.applicationInfo?.minSdkVersion==update.minSdk) {
-                "更新安装包的最低系统与更新信息不符，已阻止安装"
-            }
-        }
-        val expected=signatures(installed)
-        check(expected.isNotEmpty()) { "无法读取当前应用的签名证书，已阻止安装" }
-        val actual=signatures(candidate)
-        check(actual.isNotEmpty()) { "无法读取更新安装包的签名证书，已阻止安装" }
-        check(actual==expected) {
-            "更新安装包的签名与当前应用不同，已阻止安装"
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun signatures(info: PackageInfo): Set<String> {
-        // 优先比较当前签名者，仅在系统未返回新版证书时回退到旧接口。
-        val certificates=if(Build.VERSION.SDK_INT>=28) {
-            info.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() } ?: info.signatures
-        } else info.signatures
-        return certificates.orEmpty().map { certificate ->
-            MessageDigest.getInstance("SHA-256").digest(certificate.toByteArray())
-                .joinToString("") { "%02x".format(it) }
-        }.toSet()
-    }
-
+    /** 下载完成后交给系统安装器，由系统判断签名是否允许覆盖安装。 */
     fun install(activity: Activity, file: File) {
         if(Build.VERSION.SDK_INT>=26 && !activity.packageManager.canRequestPackageInstalls()) {
             // 记下待安装文件：从授权设置页返回后由 resumePendingInstall() 自动续装，
