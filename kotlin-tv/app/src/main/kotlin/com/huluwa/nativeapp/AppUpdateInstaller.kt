@@ -137,7 +137,10 @@ object AppUpdateInstaller {
     @Suppress("DEPRECATION")
     private fun verifyApkIdentity(activity: Activity, file: File, update: AppUpdateInfo) {
         val manager=activity.packageManager
-        val flags=if(Build.VERSION.SDK_INT>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        // 部分小米电视的 Android 9 仅在指定旧标志时才会采集安装包证书。
+        val flags=if(Build.VERSION.SDK_INT>=28) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else PackageManager.GET_SIGNATURES
         val candidate=manager.getPackageArchiveInfo(file.absolutePath,flags)
             ?: error("无法识别更新安装包，已阻止安装")
         val installed=manager.getPackageInfo(activity.packageName,flags)
@@ -152,14 +155,20 @@ object AppUpdateInstaller {
             }
         }
         val expected=signatures(installed)
-        check(expected.isNotEmpty() && signatures(candidate)==expected) {
+        check(expected.isNotEmpty()) { "无法读取当前应用的签名证书，已阻止安装" }
+        val actual=signatures(candidate)
+        check(actual.isNotEmpty()) { "无法读取更新安装包的签名证书，已阻止安装" }
+        check(actual==expected) {
             "更新安装包的签名与当前应用不同，已阻止安装"
         }
     }
 
     @Suppress("DEPRECATION")
     private fun signatures(info: PackageInfo): Set<String> {
-        val certificates=if(Build.VERSION.SDK_INT>=28) info.signingInfo?.apkContentsSigners else info.signatures
+        // 优先比较当前签名者，仅在系统未返回新版证书时回退到旧接口。
+        val certificates=if(Build.VERSION.SDK_INT>=28) {
+            info.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() } ?: info.signatures
+        } else info.signatures
         return certificates.orEmpty().map { certificate ->
             MessageDigest.getInstance("SHA-256").digest(certificate.toByteArray())
                 .joinToString("") { "%02x".format(it) }
