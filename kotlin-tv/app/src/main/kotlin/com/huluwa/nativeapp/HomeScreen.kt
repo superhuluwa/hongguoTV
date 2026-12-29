@@ -377,6 +377,21 @@ class HomeScreen(
         pendingDirection=delta
         paintSelection(); rememberCurrent()
     }
+    var displayedFeed: String="hot"
+        private set
+
+    fun bindFeed(mode: String) {
+        displayedFeed=mode
+        setFeedMode(mode)
+    }
+
+    /** 服务端允许同一作品对应不同推荐项，更新时按位置定位，避免回跳到第一条同编号作品。 */
+    fun renderFeed(next: List<Shelf>,column: Int,enter: Boolean) {
+        val position=capturePosition().copy(focus="",shelf="hot",column=column)
+        render(next,"",false,null,position)
+        if(enter) stage.requestFocus()
+    }
+
     fun setFeedMode(key: String) { feedMode = key; paintFeedTabs() }
 
     private fun selectFeed(key: String) {

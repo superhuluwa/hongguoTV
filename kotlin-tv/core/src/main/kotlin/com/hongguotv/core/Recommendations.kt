@@ -113,6 +113,7 @@ data class RecommendationPage(
     val diagnostic: String = "",
     /** 末页仍保留刷新所需的书城单元上下文；cursor 仅表示是否还能续页。 */
     val context: RecommendationCursor? = cursor,
+    val trialHints: Map<String, SuixinTrialHint> = emptyMap(),
 )
 
 /** 解析官方 bookmall/tab 和 cell/change 中当前单列视频频道的数据。 */
@@ -263,7 +264,8 @@ internal object RecommendationParser {
         val pageItems = items.toList()
         val diagnostic = "tab=${channel.tabType} cells=${cells.size} parsed=${pageItems.size} " +
             "cellChange=${context.bottomUnlimited} continuation=${cursor != null}"
-        return RecommendationPage(pageItems, cursor, diagnostic, context)
+        return RecommendationPage(pageItems, cursor, diagnostic, context,
+            SuixinFeedParser.trialHints(cells, pageItems))
     }
 
     fun next(root: JSONObject, previous: RecommendationCursor): RecommendationPage {
@@ -279,6 +281,7 @@ internal object RecommendationParser {
         val pageItems = items.toList()
         val diagnostic = "tab=${previous.channel.tabType} change=${cells.isNotEmpty()} cells=${cells.size} " +
             "parsed=${pageItems.size} hasMore=${data.optBoolean("has_more", false)} offset=${previous.offset} next=$offset"
-        return RecommendationPage(pageItems, cursor, diagnostic, context)
+        return RecommendationPage(pageItems, cursor, diagnostic, context,
+            SuixinFeedParser.trialHints(cells, pageItems))
     }
 }

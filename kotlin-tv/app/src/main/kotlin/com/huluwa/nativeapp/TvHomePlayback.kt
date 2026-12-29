@@ -925,6 +925,7 @@ internal class TvHomePlayback(
                         }
                         return
                     }
+                    PortraitRecommendationSession.markVideoRendered()
                     // 换集后的尺寸可能与上一集相同，首帧时也同步一次当前比例。
                     updatePreviewAspectRatio(videoSize)
                     firstFrame = true; renderFrame = true

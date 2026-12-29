@@ -399,26 +399,21 @@ class MainActivity: Activity() {
     private var tab=0
     /** TV 首页当前是否处于随心看来源；独立于 tab，保留 0..6 的历史页面编号。 */
     private var suixinMode=false
-    private var suixinCursor: SuixinCursor?=null
-    private var suixinTrialHints: Map<String,SuixinTrialHint> = emptyMap()
-    /** 推荐、漫剧、真人剧各自保留列表和游标，切换不串页。 */
     private var suixinFeedMode="hot"
-    private var suixinHomePage=1
-    private val suixinCategoryCursors=mutableMapOf<String,SuixinCategoryCursor?>()
-    private val suixinCategoryItems=mutableMapOf<String,List<Series>>()
-    private val suixinHotItems=mutableListOf<Series>()
-    private var suixinHomeLoading=false
-    private var suixinAdvanceAfterLoad=false
-    /** 预取连续空批/失败后的退避时间点（elapsedRealtime，20 秒）：对齐参考 catalogRetryAt。 */
-    private var suixinPrefetchRetryAt=0L
-    private var suixinFeedScope: RequestScope?=null
-    private var suixinFeedJob: java.util.concurrent.Future<*>?=null
-    private var suixinSource: String?=null
-    private var suixinLoading=false
-    private var suixinFailed=false
-    /** TV 首页是否正在展示 SP 快照；联网成功后直接替换，并保留缓存作为失败兜底。 */
-    private var suixinFromCache=false
-    private var suixinCacheMode=""
+    private class TvFeed(val channel: HomeFeedChannel) {
+        var items=emptyList<Series>()
+        var cursor: RecommendationCursor?=null
+        var context: RecommendationCursor?=null
+        val consumption=RecommendationConsumption()
+        var hints=emptyMap<String,SuixinTrialHint>()
+        var retryAt=0L
+    }
+    private val tvFeeds=mutableMapOf<String,TvFeed>()
+    private var tvFeedScope: RequestScope?=null
+    private var tvFeedJob: java.util.concurrent.Future<*>?=null
+    private var tvFeedAction: TvFeedAction?=null
+    private var tvFeedAdvance=false
+    private enum class TvFeedAction { OPEN, REFRESH, MORE }
 
     /** 手机设置与播放弹窗共用的焦点锚点，不挂载到页面。 */
     private val pickerAnchor by lazy { TextView(this).apply { id=View.generateViewId() } }
@@ -802,6 +797,13 @@ class MainActivity: Activity() {
             if(previousRankAccount?.cacheKey!=repository.feedAccount?.cacheKey) {
                 resetPhoneRankAccount()
                 resetPhoneRecommendationAccount()
+                cancelTvFeed()
+                tvFeeds.clear()
+                tabState.remove(0); retainedCatalogs.remove(0)
+                if(library.isLoaded && !phoneLayout() && screen=="catalog" && tab==0 && homeScreen!=null) {
+                    catalogFocus=""; homePosition=null
+                    showCatalog(load=true)
+                }
             }
             preloadCloudHistoryCovers()
             // 账号状态变化后，正在展示的记录页立即重建（登录后拉取云端历史、退出后清空云端区）。
@@ -1031,6 +1033,7 @@ class MainActivity: Activity() {
     }
     private fun invalidatePage() {
         phoneCoverTransition?.cancel(); phoneCoverTransition=null
+        cancelTvFeed()
         generation++; cancelWork(); cancelDetailExtras(); artwork.clearPage()
     }
     private fun releaseCatalogViews() {
@@ -1038,10 +1041,11 @@ class MainActivity: Activity() {
         stopTvHomePlayback()
         retainedPhoneCatalogs.clear()
         retainedCatalogs.clear(); catalogSwitcher=null; catalogContainer=null
-        homeScreen?.let {
-            homePosition=it.capturePosition()
+        homeScreen?.let { home ->
+            val position=home.capturePosition()
+            homePosition=position.takeIf { home.displayedFeed==suixinFeedMode }
             // 离开首页（进详情/切页签/退出）时把「从当前焦点往后」的快照落盘，下次冷启动直接续着看。
-            if(screen=="catalog" && library.isLoaded) persistSuixinSnapshot(position=homePosition)
+            if(screen=="catalog" && library.isLoaded) persistSuixinSnapshot(home.displayedFeed,position)
         }
         (catalogRecycler?.layoutManager as? GridLayoutManager)?.let { scrollPositions[catalogPageKey]=it.findFirstVisibleItemPosition() }
         homeScreen=null; selectionPreview=null; catalogRecycler=null; catalogAdapter=null; loadingMore=false
@@ -1203,7 +1207,10 @@ class MainActivity: Activity() {
         }
         gridFocusOwned=state.focusOwned; catalogFocusPos=state.focusPosition; pendingCatalogFocusPos=state.pendingFocusPosition
         (state.focus?.takeIf { it.isAttachedToWindow } ?: nav.getOrNull(TvCatalogHeader.normalize(tab)))?.requestFocus()
-        homeScreen?.let { home -> home.reloadArtwork(); startTvHomePlayback(home) }
+        homeScreen?.let { home ->
+            home.reloadArtwork(); startTvHomePlayback(home)
+            if(tvFeed().context==null) requestTvFeed(home,TvFeedAction.OPEN)
+        }
         if(state.focus==null) restoreCatalogFocus()
         return true
     }
@@ -1702,10 +1709,11 @@ class MainActivity: Activity() {
             loadDiscovery(body)
         } else if(load && tab==2 && newRelease) {
             loadNewRelease(body)
+        } else if(load && tab==0 && page==1 && collection==null) {
+            renderHome(body,focusNav,focusType,true)
         } else if(load) {
-            if(tab==0) { renderHome(body,focusNav,focusType,true); homeScreen?.refresh?.text="正在加载首页…" }
             // 榜单缓存已带内容：直接渲染上次榜单，联网结果回来再提示换新
-            else if(tab==2 && catalog.isNotEmpty()) {
+            if(tab==2 && catalog.isNotEmpty()) {
                 catalogGrid(body,focusNav,focusType)
                 // 从上新退回时焦点落回「上新」入口而不是首张卡片，与联网成功路径同一处理
                 if(pendingNewReleaseFocus!=null) catalogRecycler?.postDelayed({ consumePendingNewReleaseFocus() },80)
@@ -1714,31 +1722,18 @@ class MainActivity: Activity() {
             val requestTab=tab; val requestPage=page; val requestQuery=query; val requestType=library.contentType
             val requestBoard=rankBoard; val requestGenre=if(requestTab==0) genre else null
             val requestAi=if(requestTab==2) aiCatalog else false; val requestAiGenre=if(requestAi) aiGenre else null
-            val requestSuixinMode=suixinMode; val requestSuixinFeed=suixinFeedMode
             work({
                 val result=when(requestTab) {
-                    0 -> if(requestSuixinMode) { if(requestSuixinFeed=="hot") suixinPage(requestPage) else suixinCategoryPage() } else repository.home(requestPage,requestType,requestGenre)
+                    0 -> repository.home(requestPage,requestType,requestGenre)
                     2 -> if(requestAi) repository.home(requestPage,ContentType.AI,requestAiGenre) else repository.ranking(requestBoard,requestPage,rankSession)
                     else -> repository.search(requestQuery,requestPage,requestType)
                 }
                 result
             }, { result ->
-                if(requestTab==0 && !requestSuixinMode && requestPage==1 && requestGenre==null) library.cacheHome(requestType,result.items,result.hasMore)
-                // 对齐参考项目 append+distinctBy：首屏成功不整表替换，缓存里已刷过的内容保留，
-                // 新批次由 suixinPage/suixinCategoryPage 内部追加，避免冷启动反复覆盖成同一批。
+                if(requestTab==0 && requestPage==1 && requestGenre==null) library.cacheHome(requestType,result.items,result.hasMore)
                 // 榜单第 1 页到手先落缓存，无论界面是否立即换新
                 if(requestTab==2 && requestPage==1 && !requestAi) library.cacheRank(requestBoard,result.items,result.hasMore,result.ranking)
-                if(requestTab==0 && requestPage==1 && requestGenre==null && requestSuixinFeed==suixinFeedMode) {
-                    homeScreen?.refresh?.text="换一批"
-                    val position=homeScreen?.capturePosition()
-                    catalog=result.items; hasMore=result.hasMore; ranking=result.ranking; page=1; suixinHomePage=1; homeFromCache=false; suixinFromCache=false
-                    homeScreen?.let { home ->
-                        home.updateShelves(homeShelves(),requestFocus=false)
-                        if(position!=null) home.restorePosition(position,requestFocus=home.hasFocus()) else home.refreshSelection()
-                    }
-                    // 焦点已恢复、hasMore 已更新后落快照：保存「从当前正在看的剧往后」的数据。
-                    if(requestSuixinMode && library.isLoaded) persistSuixinSnapshot(requestSuixinFeed)
-                } else if(requestTab==2 && requestPage==1 && !requestAi && rankFromCache) {
+                if(requestTab==2 && requestPage==1 && !requestAi && rankFromCache) {
                     // 缓存刷新保留正在看的旧榜；手动换新时走差异更新，不重建网格和图片控件。
                     (rankRefresh as? TextView)?.text="榜单已更新 · 按确认查看"
                     rankRefresh?.setOnClickListener {
@@ -1776,11 +1771,6 @@ class MainActivity: Activity() {
                     }
                 }
             }, { problem ->
-                if(requestTab==0 && requestPage==1 && requestGenre==null) {
-                    homeScreen?.refresh?.text="换一批"
-                    homeScreen?.refresh?.setOnClickListener { showCatalog(true) }
-                    return@work
-                }
                 // 上次榜单还在展示：保留内容不清空，副标题提示联网失败，按钮保持可重试
                 if(requestTab==2 && !requestAi && rankFromCache) {
                     rankSubtitle?.text="榜单更新失败 · 当前显示上次榜单"
@@ -2115,12 +2105,11 @@ class MainActivity: Activity() {
         if(capped) { hasMore=false; rememberCatalogFocus(); adapter.updateFooter(FOOTER_END); restoreCatalogFocus(); return }
         val requestTab=tab; val requestPage=page+1; val requestQuery=query; val requestType=library.contentType
         val requestBoard=rankBoard; val requestGenre=if(requestTab==0) genre else null
-        val requestSuixinMode=suixinMode; val requestSuixinFeed=suixinFeedMode
         val requestAi=if(requestTab==2) aiCatalog else false; val requestAiGenre=if(requestAi) aiGenre else null
         loadingMore=true; rememberCatalogFocus(); adapter.updateFooter(FOOTER_LOADING); restoreCatalogFocus()
         work({
             when(requestTab) {
-                0 -> if(requestSuixinMode) { if(requestSuixinFeed=="hot") suixinPage(requestPage) else suixinCategoryPage() } else repository.home(requestPage,requestType,requestGenre)
+                0 -> repository.home(requestPage,requestType,requestGenre)
                 2 -> if(requestAi) repository.home(requestPage,ContentType.AI,requestAiGenre) else repository.ranking(requestBoard,requestPage,rankSession)
                 else -> repository.search(requestQuery,requestPage,requestType)
             }
@@ -2134,9 +2123,6 @@ class MainActivity: Activity() {
             val fresh=result.items.filter { it.id !in known }
             // 续页只追加新条目：与服务端 filter_ids 去重口径一致，也保证 catalog 与 displayed 同步。
             catalog=catalog+fresh
-            if(requestSuixinMode && requestTab==0 && requestSuixinFeed in setOf("comic","real") && requestSuixinFeed==suixinFeedMode) {
-                suixinCategoryItems[requestSuixinFeed]=(suixinCategoryItems[requestSuixinFeed].orEmpty()+fresh).distinctBy { it.id }
-            }
             val current=catalogAdapter
             if(current!=null) {
                 val visible=fresh.filter { tab!=0 || it.id !in library.hidden() }
@@ -2147,10 +2133,6 @@ class MainActivity: Activity() {
                     else page<waterfallMaxPages && catalog.size<waterfallMaxPages*20
                 current.updateFooter(if(hasMore && canContinue) FOOTER_NONE else FOOTER_END)
                 restoreCatalogFocus()
-            }
-            if(requestSuixinMode && requestTab==0 && requestSuixinFeed.isNotBlank() && requestSuixinFeed==suixinFeedMode) {
-                val shown=(catalog+library.cachedTvHome(requestSuixinFeed)?.items.orEmpty()).distinctBy { it.id }
-                persistSuixinCache(requestSuixinFeed,shown,hasMore)
             }
             if(requestTab==1) loadSearchArtwork()
         }, { problem ->
@@ -2377,23 +2359,17 @@ class MainActivity: Activity() {
                 openDetail(item,resume,trial=if(resume) trial else null)
             },::quickActions,{ catalogFocus=it })
         homeScreen=home; body.addView(home,lp(-1,0).apply { weight=1f })
-        val hot=catalog.filterNot { it.id in library.hidden() }
-        if(suixinMode && catalog.isNotEmpty() && suixinHotItems.isEmpty() && suixinFeedMode=="hot") suixinHotItems.addAll(catalog)
-        home.render(homeShelves(),catalogFocus,!focusNav && !focusType,
-            if(hasMore) { { page=2; catalogFocus=""; showCatalog(true) } } else null,homePosition)
+        // 先绑定频道再绘制，切栏时旧视图的延迟预取不能进入新频道。
+        home.bindFeed(suixinFeedMode)
+        val feed=tvFeed()
+        catalog=feed.items; hasMore=feed.cursor!=null
+        home.render(homeShelves(),catalogFocus,!focusNav && !focusType,null,homePosition)
         startTvHomePlayback(home)
         home.refresh.text="换一批"
         home.refresh.setOnClickListener {
-            if(suixinFeedMode=="hot") {
-                // 参考项目“换一批”：保留当前卡片，重启会话后再追加下一批。
-                suixinAdvanceAfterLoad=true
-                loadMoreSuixinHome(newSession=true)
-            } else {
-                suixinCategoryItems.remove(suixinFeedMode); suixinCategoryCursors.remove(suixinFeedMode)
-                runCatching { suixinCursorPrefs.edit().remove(suixinFeedMode).apply() }
-                page=1; showCatalog(true)
-            }
+            requestTvFeed(home,if(feed.context==null && feed.items.isEmpty()) TvFeedAction.OPEN else TvFeedAction.REFRESH)
         }
+        if(feed.context==null) requestTvFeed(home,TvFeedAction.OPEN)
         val categories=typeButtons.values.firstOrNull()?.parent as? LinearLayout
         val controls=categories?.let { parent -> (0 until parent.childCount).mapNotNull { parent.getChildAt(it) as? TextView } }.orEmpty()
         controls.forEachIndexed { index,view ->
@@ -2402,7 +2378,7 @@ class MainActivity: Activity() {
             view.nextFocusRightId=controls.getOrNull(index+1)?.id ?: view.id
         }
         if(focusNav) nav[TvCatalogHeader.normalize(tab)].requestFocus()
-        if(hot.isNotEmpty() && !homeContentLogged) {
+        if(feed.items.isNotEmpty() && !homeContentLogged) {
             homeContentLogged=true
             body.post { android.util.Log.i("HongguoTV","Home content ready cached=$homeFromCache elapsedMs=${android.os.SystemClock.elapsedRealtime()-activityStarted}") }
         }
@@ -2424,15 +2400,18 @@ class MainActivity: Activity() {
         homePlayback=playback
         home.attachPreview(playback.view)
         home.onPreviewSelected={ series ->
+            if(homeScreen===home && home.displayedFeed==suixinFeedMode) {
+                val feed=tvFeed()
+                if(feed.context!=null) feed.consumption.record(series)
+            }
             val hint=trialHintFor(series.id)
             playback.select(series,hint?.first,hint?.second ?: 0)
         }
         home.onPreviewToggle=playback::toggle
         home.onPreviewActions=playback::pauseForActions
         home.onPreviewCleared=playback::clearSelection
-        home.onFeedEdge={ suixinAdvanceAfterLoad=true; loadMoreSuixinHome() }
-        // 剩余不足 5 条时后台预取下一批（对齐参考 ensureNextWorks lookahead）：翻到边缘时数据已就位。
-        home.onFeedPrefetch={ loadMoreSuixinHome(prefetch=true) }
+        home.onFeedEdge={ requestTvFeed(home,TvFeedAction.MORE,advance=true) }
+        home.onFeedPrefetch={ requestTvFeed(home,TvFeedAction.MORE) }
         home.onFeedMode={ mode ->
             when(mode) {
                 "comic" -> changeSuixinFeed("comic")
@@ -2448,264 +2427,139 @@ class MainActivity: Activity() {
         homePlayback?.close(); homePlayback=null
         homePreviewScreenOn=false; refreshScreenOn()
     }
-    /** 首页和“随心看”入口共用同一套接口：优先服务端沉浸流，失败才回退旧片库。 */
-    private fun suixinPage(requestPage: Int): CatalogPage {
-        if(requestPage<=1) {
-            suixinLoading=true
-            // 冷启动先接上次的分页游标（对齐参考项目 cursor 恢复）：有会话进度直接续刷。
-            val saved=suixinCursorSnapshot()
-            val page=try {
-                if(saved!=null && (saved.sessionId.isNotEmpty() || saved.offset>0)) repository.suixinNext(saved)
-                else repository.suixinInitial()
-            } catch(_: Exception) {
-                if(suixinSource==null) suixinSource="fallback"
-                return repository.home(requestPage,library.contentType,null)
-            }
-            // 旧会话续刷整页与已看重复（服务端 session 失效回默认池）：丢弃旧会话重开取新批次，
-            // 对齐参考项目“空批即重建会话”的处理，避免每次冷启动都覆盖/停留在同一批内容。
-            if(page.items.isEmpty()) {
-                val retry=try { suixinNewBatch(requestPage) } catch(_: Exception) { null }
-                if(retry!=null && retry.items.isNotEmpty()) {
-                    suixinLoading=false; suixinFailed=false; suixinSource="tab"
-                    main.post { if(!suixinHomeLoading) loadMoreSuixinHome() }
-                    return retry
-                }
-            }
-            suixinCursor=page.cursor
-            saveSuixinCursor()
-            suixinTrialHints=page.trialHints
-            appendSuixinHot(page.items)
-            suixinSource=if(page.cursor?.readyToContinue==true) "tab+cell" else "tab"
-            suixinLoading=false; suixinFailed=false
-            // 首批通常只有少量卡片；立即预取下一批，左右切换时直接取得后续内容。
-            main.post { if(!suixinHomeLoading) loadMoreSuixinHome() }
-            return CatalogPage(page.items,page.cursor!=null)
-        }
-        val cursor=suixinCursor ?: return CatalogPage(emptyList(),false)
-        val page=try { repository.suixinNext(cursor) } catch(_: Exception) {
-            suixinFailed=true
-            return CatalogPage(emptyList(),false)
-        }
-        suixinCursor=page.cursor
-        saveSuixinCursor()
-        if(page.trialHints.isNotEmpty()) suixinTrialHints=suixinTrialHints+page.trialHints
-        appendSuixinHot(page.items)
-        return CatalogPage(page.items,page.cursor!=null)
+    /** 每个频道独立保留单列上下文，末页也可使用原单元执行点击刷新。 */
+    private fun tvFeed(mode: String=suixinFeedMode)=tvFeeds.getOrPut(mode) {
+        TvFeed(when(mode) {
+            "comic" -> HomeFeedChannel.COMIC
+            "real" -> HomeFeedChannel.HUMAN
+            else -> HomeFeedChannel.RECOMMEND
+        })
     }
 
-    private fun appendSuixinHot(items: List<Series>) {
-        if(items.isEmpty()) return
-        val seen=suixinHotItems.mapTo(hashSetOf()) { it.id }
-        suixinHotItems.addAll(items.filter { it.id !in seen })
-    }
-
-    /** 当前推荐批次耗尽后重建服务端会话；保留已看记录，避免重复三部剧循环。
-     *  对齐参考项目 repeat(3)：新会话默认池与已看整页重复时沿 offset 推进再拉，最多三批。 */
-    private fun suixinNewBatch(requestedPage: Int): CatalogPage {
-        val seen=suixinHotItems.mapTo(hashSetOf()) { it.id }
-        suixinCursor=null
-        var offset=0
-        repeat(3) {
-            val fresh=try { repository.suixinInitial(offset) } catch(_: Exception) { return CatalogPage(emptyList(),false) }
-            suixinCursor=fresh.cursor?.copy(seen=(seen+fresh.items.map { it.id }).toList().takeLast(540).toSet())
-            saveSuixinCursor()
-            if(fresh.trialHints.isNotEmpty()) suixinTrialHints=suixinTrialHints+fresh.trialHints
-            val items=fresh.items.filter { it.id !in seen }
-            if(items.isNotEmpty()) {
-                appendSuixinHot(items)
-                return CatalogPage(items,fresh.cursor!=null)
-            }
-            // tab 通道优先用服务端 next_offset 推进；没有就按本批条数推进（对齐参考 rawVideoCount 语义）。
-            offset=fresh.cursor?.offset?.takeIf { it>offset } ?: offset+maxOf(1,fresh.items.size)
-        }
-        return CatalogPage(emptyList(),suixinCursor!=null)
-    }
-
-    /** 随心看游标快照（对齐参考 FeedStartupCache 的游标部分）：冷启动接着上次刷，不带任何凭据。 */
-    private val suixinCursorPrefs by lazy { getSharedPreferences("suixin-cursor-v1", MODE_PRIVATE) }
-    private fun suixinCursorSnapshot(): SuixinCursor? =
-        suixinCursorPrefs.getString("hot", null)?.let { runCatching { SuixinCursor.restore(it) }.getOrNull() }
-    private fun saveSuixinCursor() {
-        val cursor=suixinCursor ?: return
-        runCatching { suixinCursorPrefs.edit().putString("hot", cursor.snapshot()).apply() }
-    }
-    private fun savedCategoryCursor(mode: String): SuixinCategoryCursor? =
-        suixinCursorPrefs.getString(mode, null)?.let { runCatching { SuixinCategoryCursor.restore(it) }.getOrNull() }
-    private fun saveSuixinCategoryCursor(mode: String) {
-        val cursor=suixinCategoryCursors[mode] ?: return
-        runCatching { suixinCursorPrefs.edit().putString(mode, cursor.snapshot()).apply() }
-    }
-
-    /** 冷启动先恢复当前子栏的展示快照，联网请求随后在后台刷新。 */
+    /** 磁盘快照仅用于首屏占位，不能当作本次服务端会话的待播队列。 */
     private fun restoreSuixinCache() {
-        suixinFromCache=false; suixinCacheMode=""
         if(page!=1 || genre!=null || collection!=null) return
-        val mode=suixinFeedMode
-        val cached=library.cachedTvHome(mode) ?: return
-        val items=cached.items.filterNot { it.id in library.hidden() }
-        if(items.isEmpty()) return
-        when(mode) {
-            "comic" -> suixinCategoryItems[mode]=items
-            "real" -> suixinCategoryItems[mode]=items
-            else -> { suixinHotItems.clear(); suixinHotItems.addAll(items) }
+        val feed=tvFeed()
+        if(feed.items.isEmpty() && feed.context==null && repository.feedAccount==null) {
+            feed.items=library.cachedTvHome(suixinFeedMode)?.items.orEmpty().filterNot { it.id in library.hidden() }
         }
-        catalog=items
-        hasMore=cached.hasMore
-        suixinFromCache=true; suixinCacheMode=mode
+        catalog=feed.items
+        hasMore=feed.cursor!=null
     }
 
-    /** 只在联网首屏成功后更新当前子栏；空结果不覆盖上次可用快照。 */
-    private fun persistSuixinCache(mode: String,items: List<Series>,hasMore: Boolean) {
-        if(items.isEmpty()) return
-        library.cacheTvHome(mode,items,hasMore)
-    }
-
-    /**
-     * 把当前首页展示快照写入 SP：从焦点作品开始裁剪，只保存「上次刷到的位置往后」的数据。
-     * 下次冷启动恢复后首张卡片就是上次正在看的剧，缓存列表更小、读写都更快。
-     */
     private fun persistSuixinSnapshot(mode: String=suixinFeedMode,position: HomeScreen.Position?=homeScreen?.capturePosition()) {
-        if(!library.isLoaded) return
-        val focusId=position?.focus?.takeIf { it.startsWith("hot:") }?.removePrefix("hot:").orEmpty()
-        fun trimmed(items: List<Series>): List<Series> {
-            if(items.isEmpty()) return items
-            val index=focusId.takeIf(String::isNotBlank)?.let { id -> items.indexOfFirst { it.id==id } } ?: 0
-            return if(index>0) items.drop(index) else items
-        }
-        when(mode) {
-            "comic","real" -> suixinCategoryItems[mode]?.let { persistSuixinCache(mode,trimmed(it),hasMore) }
-            else -> persistSuixinCache("hot",trimmed(suixinHotItems.toList()),hasMore)
-        }
+        // 旧电视快照没有账号分区，登录用户只复用本进程内同一身份的频道数据。
+        if(!library.isLoaded || repository.feedAccount!=null) return
+        val feed=tvFeeds[mode] ?: return
+        val items=feed.items.filterNot { it.id in library.hidden() }.drop(position?.column ?: 0)
+        if(items.isNotEmpty()) library.cacheTvHome(mode,items,feed.cursor!=null)
     }
-    /** 首页子菜单：推荐走书城连续流，漫剧/真人剧走分类接口。 */
+
     private fun changeSuixinFeed(mode: String) {
         if(mode==suixinFeedMode) return
-        homeScreen?.refresh?.text="正在加载首页…"
         suixinMode=true
         suixinFeedMode=mode
-        page=1; suixinHomePage=1; catalog=emptyList(); hasMore=true; catalogFocus=""
-        homeScreen?.setFeedMode(mode)
+        page=1; catalog=emptyList(); hasMore=true; catalogFocus=""; homePosition=null
         showCatalog(load=true)
     }
 
-    /** 首页左右切换触边：继续取同一分类的下一批，不重建页面。
-     *  prefetch=true 为剩余不足 5 条时的后台预取：受失败退避限制，加载成功不抢焦点。 */
-    private fun loadMoreSuixinHome(newSession: Boolean = false, prefetch: Boolean = false) {
-        if(suixinHomeLoading) return
-        // 预取在退避期内直接跳过；触边/换一批是用户明确操作，不受退避限制。
-        if(prefetch && android.os.SystemClock.elapsedRealtime()<suixinPrefetchRetryAt) return
-        suixinHomeLoading=true
+    private fun cancelTvFeed() {
+        tvFeedScope?.cancel(); tvFeedScope=null
+        tvFeedJob?.cancel(true); tvFeedJob=null
+        tvFeedAction=null; tvFeedAdvance=false
+    }
+
+    /** 仅在主线程读取消费队列并提交响应。手动刷新优先于后台续页，触边则复用在途续页。 */
+    private fun requestTvFeed(home: HomeScreen,action: TvFeedAction,advance: Boolean=false) {
+        if(home!==homeScreen || screen!="catalog" || tab!=0 || home.displayedFeed!=suixinFeedMode || isDestroyed) return
         val mode=suixinFeedMode
-        val nextPage=suixinHomePage+1
-        val ticket=generation
+        val feed=tvFeed(mode)
+        if(tvFeedScope!=null) {
+            if(action==TvFeedAction.MORE && tvFeedAction==TvFeedAction.MORE && advance) tvFeedAdvance=true
+            if(action!=TvFeedAction.REFRESH || tvFeedAction!=TvFeedAction.MORE) return
+            cancelTvFeed()
+        }
+        val more=action==TvFeedAction.MORE
+        val refresh=action==TvFeedAction.REFRESH
+        val prefetch=more && !advance
+        if(prefetch && android.os.SystemClock.elapsedRealtime()<feed.retryAt) return
+        val cursor=when(action) {
+            TvFeedAction.OPEN -> null
+            TvFeedAction.REFRESH -> feed.context
+            TvFeedAction.MORE -> feed.cursor ?: run {
+                if(advance) Toast.makeText(this,"暂无更多推荐，请点击换一批",Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        // 推荐组编号与作品编号不是同一字段，已消费和后续待播材料交给服务端过滤。
+        val pending=if(feed.context==null) emptyList() else home.upcomingAfterFocus(feed.items.size)
+        val context=PortraitRecommendationSession.request(feed.channel,resources.displayMetrics.widthPixels,
+                tabRequest=cursor==null || !cursor.bottomUnlimited).copy(
+                materials=feed.consumption.materials(pending),
+                accountKey=repository.feedAccount?.cacheKey ?: "guest",
+                firstScreenImpressionGids=feed.context?.firstScreenImpressionGids.orEmpty())
         val scope=RequestScope()
-        // 触边/换一批前的展示长度：加载完成后跳到这里，即新批次第一条（对齐参考项目加载完成自动 move(1)）。
-        val oldCount=homeShelves().firstOrNull()?.entries?.size ?: 0
-        suixinFeedScope?.cancel()
-        suixinFeedScope=scope
-        suixinFeedJob=io.submit {
-            try {
-                val result=scope.run {
-                    if(mode=="hot") {
-                        if(newSession) suixinNewBatch(nextPage) else {
-                            val more=suixinPage(nextPage)
-                            if(more.items.isNotEmpty()) more else suixinNewBatch(nextPage)
-                        }
-                    } else suixinCategoryPage()
+        tvFeedScope=scope; tvFeedAction=action; tvFeedAdvance=advance
+        if(!more) home.refresh.text=if(refresh) "正在换一批…" else "正在加载首页…"
+        tvFeedJob=io.submit {
+            val response=try {
+                scope.run { repository.recommendations(cursor,refresh=refresh,channel=feed.channel,
+                    bottomTabRefresh=refresh,requestContext=context) }
+            } catch(problem: Exception) {
+                if(scope.isCancelled) return@submit
+                RuntimeLog.add("电视首页 ${feed.channel.label} 加载失败 ${problem.javaClass.simpleName}")
+                null
+            }
+            main.post {
+                if(tvFeedScope!==scope || scope.isCancelled || isDestroyed) return@post
+                val jump=tvFeedAdvance
+                tvFeedScope=null; tvFeedJob=null; tvFeedAction=null; tvFeedAdvance=false
+                if(homeScreen!==home || mode!=suixinFeedMode || tvFeeds[mode]!==feed) return@post
+                home.refresh.text="换一批"
+                val hidden=library.hidden()
+                val fresh=response?.items.orEmpty().filterNot { it.id in hidden }
+                feed.retryAt=if(fresh.isEmpty()) android.os.SystemClock.elapsedRealtime()+20_000L else 0L
+                if(response!=null) {
+                    feed.context=response.context; feed.cursor=response.cursor; hasMore=response.cursor!=null
+                    RuntimeLog.add("电视首页 ${response.diagnostic} visible=${fresh.size}")
                 }
-                main.post {
-                    if(isDestroyed || generation!=ticket || scope.isCancelled || mode!=suixinFeedMode) {
-                        suixinHomeLoading=false
-                    } else {
-                        suixinHomeLoading=false
-                        if(result.items.isNotEmpty()) suixinHomePage=nextPage
-                        // 预取连续拿不到新内容时进入 20 秒退避，避免残余不足 5 条时反复空转请求。
-                        suixinPrefetchRetryAt=if(result.items.isEmpty()) android.os.SystemClock.elapsedRealtime()+20_000 else 0L
-                        hasMore=result.hasMore
-                        if(mode=="hot") appendSuixinHot(result.items)
-                        homeScreen?.let { home ->
-                            var position=home.capturePosition()
-                            val advance=suixinAdvanceAfterLoad
-                            suixinAdvanceAfterLoad=false
-                            // 对齐参考项目 DramaFeedState.append 的 72 条内存上限：从头裁剪，
-                            // 最多裁到当前焦点之前，裁完同步前移焦点列号，列表不会无限增长。
-                            var drop=0
-                            when(mode) {
-                                "hot" -> if(suixinHotItems.size>72) {
-                                    drop=minOf(suixinHotItems.size-72,position.column)
-                                    if(drop>0) { val kept=suixinHotItems.drop(drop); suixinHotItems.clear(); suixinHotItems.addAll(kept) }
-                                }
-                                else -> suixinCategoryItems[mode]?.let { items ->
-                                    if(items.size>72) {
-                                        val trim=minOf(items.size-72,position.column)
-                                        if(trim>0) { suixinCategoryItems[mode]=items.drop(trim); drop=trim }
-                                    }
-                                }
-                            }
-                            if(drop>0) position=position.copy(column=(position.column-drop).coerceAtLeast(0))
-                            home.updateShelves(homeShelves(),requestFocus=false)
-                            if(advance) {
-                                val shown=homeShelves().firstOrNull()?.entries.orEmpty()
-                                if(shown.isNotEmpty()) home.restorePosition(position.copy(column=(oldCount-drop).coerceIn(0,shown.lastIndex)),requestFocus=true)
-                            }
-                            // 预取（advance=false）时 updateShelves 已按 focus id 恢复位置，
-                            // 不再 requestFocus，避免用户焦点在分类 Tab 上时被拉回主卡。
-                            // 触边加载的新批次已就位：更新从当前焦点往后的展示快照。
-                            if(library.isLoaded) persistSuixinSnapshot(mode)
-                        }
-                    }
+                if(response==null || fresh.isEmpty()) {
+                    if(!prefetch || jump) Toast.makeText(this,if(response==null) "首页加载失败，请重试" else "暂无更多推荐",Toast.LENGTH_SHORT).show()
+                    return@post
                 }
-            } catch (_: Exception) {
-                main.post {
-                    suixinHomeLoading=false; hasMore=false
-                    suixinPrefetchRetryAt=android.os.SystemClock.elapsedRealtime()+20_000
-                    // 触边提示落空时复位，避免停在「正在加载更多…」。
-                    homeScreen?.clearEdgeHint()
+                // 刷新只替换当前项之后的候选；续页追加。按位置而非作品编号定位，保留服务端推荐顺序。
+                val position=home.capturePosition()
+                val visible=feed.items.filterNot { it.id in hidden }
+                val kept=when(action) {
+                    TvFeedAction.OPEN -> emptyList()
+                    TvFeedAction.REFRESH -> visible.take(position.column+1)
+                    TvFeedAction.MORE -> visible
                 }
+                val target=if(refresh || jump) kept.size else if(more) position.column else 0
+                val drop=(kept.size+fresh.size-72).coerceIn(0,target)
+                feed.items=(kept+fresh).drop(drop)
+                val ids=feed.items.mapTo(hashSetOf()) { it.id }
+                feed.hints=(feed.hints+response.trialHints).filterKeys { it in ids }
+                catalog=feed.items; homeFromCache=false
+                home.renderFeed(homeShelves(),target-drop,jump || (visible.isEmpty() && home.refresh.hasFocus()))
+                if(library.isLoaded) persistSuixinSnapshot(mode)
             }
         }
     }
 
-    private fun suixinCategoryPage(): CatalogPage {
-        val comic=suixinFeedMode=="comic"
-        val mode=suixinFeedMode
-        // 内存游标优先；冷启动内存为空时恢复上次快照接着刷；两者都没有（如首屏失败后触边）
-        // 直接新会话从头拉，已看集合随请求带给服务端去重，不再让触边加载空转卡死。
-        val cursor=suixinCategoryCursors[mode] ?: savedCategoryCursor(mode)
-        val page=repository.suixinCategory(comic,cursor)
-        // 分类游标带上已看集合：服务端 filter_ids 去重，本地过滤继续兜底。
-        val shown=suixinCategoryItems[mode].orEmpty().map { it.id }
-        val nextCursor=page.categoryCursor?.copy(seen=(shown+page.items.map { it.id }).takeLast(540).toSet())
-        suixinCategoryCursors[mode]=nextCursor
-        saveSuixinCategoryCursor(mode)
-        if(page.trialHints.isNotEmpty()) suixinTrialHints=suixinTrialHints+page.trialHints
-        val seen=shown.toHashSet()
-        val items=page.items.filter { it.id !in seen }
-        suixinCategoryItems[mode]=suixinCategoryItems[mode].orEmpty()+items
-        return CatalogPage(items,page.categoryCursor!=null)
-    }
-
-    /** 随心看入口：复用首页容器，但不从“热门发现/接着看”生成内容。 */
     private fun showSuixin() {
         suixinMode=true
         tab=0; screen="catalog"; collection=null; collectionReturn=null
-        suixinCursor=null; suixinFailed=false; suixinSource=null; suixinFeedMode="hot"; suixinHomePage=1
-        suixinCategoryCursors.clear(); suixinCategoryItems.clear(); suixinHotItems.clear()
+        cancelTvFeed(); suixinFeedMode="hot"; homePosition=null
         page=1; catalog=emptyList(); hasMore=false; catalogFocus=""
         showCatalog(load=true,focusNav=true)
     }
 
     /** 首页试播集提示：当前作品没有服务端 ID 时回退详情首集。 */
-    private fun trialHintFor(id: String): Pair<String?,Int>? = suixinTrialHints[id]?.let { it.episodeId to it.episodeCount }
+    private fun trialHintFor(id: String): Pair<String?,Int>? = tvFeeds[suixinFeedMode]?.hints?.get(id)?.let { it.episodeId to it.episodeCount }
 
     private fun homeShelves(): List<HomeScreen.Shelf> {
-        val shown=when(suixinFeedMode) {
-            "comic" -> suixinCategoryItems["comic"].orEmpty()
-            "real" -> suixinCategoryItems["real"].orEmpty()
-            else -> suixinHotItems.toList()
-        }.filterNot { it.id in library.hidden() }
-        // 对齐参考项目 DramaFeedState.append：列表无展示上限，触边加载的新批次直接接在末尾；
-        // 内存由加载侧的 72 条上限头部裁剪控制，不再 take(20) 把新内容截掉。
+        val shown=tvFeed().items.filterNot { it.id in library.hidden() }
         return listOf(HomeScreen.Shelf("hot","随心看",shown.map { HomeScreen.Entry(it,it.badge.ifBlank { "随心看 · 为你推荐" }) }))
     }
     private fun refreshLibraryCards(changedId: String,removed: Boolean=false) {

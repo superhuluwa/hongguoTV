@@ -181,6 +181,13 @@ object SuixinFeedParser {
         rows(cell.opt("cell_data")).forEach { collectFeedRows(it, out, depth + 1) }
     }
 
+    /** 两种单列响应共用试播提示解析，不额外请求详情。 */
+    internal fun trialHints(cells: List<JSONObject>, items: List<Series>): Map<String, SuixinTrialHint> {
+        val feedRows = mutableListOf<JSONObject>()
+        cells.forEach { collectFeedRows(it, feedRows) }
+        return hints(feedRows, items)
+    }
+
     private fun tab(root: JSONObject): JSONObject {
         if (root.optInt("code", -1) != 0) throw SuixinFeedException(root.optInt("code", -1), "随心看暂不可用（错误码 ${root.optInt("code", -1)}）")
         return root.optJSONObject("data")?.optJSONArray("tab_item")?.let { list ->
@@ -212,9 +219,7 @@ object SuixinFeedParser {
             readyToContinue = session.isNotBlank() && cellId.isNotBlank() &&
                 planId.isNotBlank() && version.length <= 4096,
         )
-        val feedRows = mutableListOf<JSONObject>()
-        cells.forEach { collectFeedRows(it, feedRows) }
-        return SuixinPage(unique, cursor, hints(feedRows, unique), "tab=16 cells=${cells.size} items=${unique.size} continue=${cursor.readyToContinue}")
+        return SuixinPage(unique, cursor, trialHints(cells, unique), "tab=16 cells=${cells.size} items=${unique.size} continue=${cursor.readyToContinue}")
     }
 
     /** 解析 bookmall/cell/change/v1/ 的续刷响应。 */
