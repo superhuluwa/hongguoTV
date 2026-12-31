@@ -47,9 +47,10 @@ internal object MobileDiscoveryParser {
         val boards = mutableListOf<HotSearchBoard>()
         for (cell in root.optJSONArray("data")?.objects().orEmpty()) {
             val raw = cell.opt("lynx_data")
+            // 热搜页会混入年报等活动横幅，lynx_data 可能是对象字符串或异常内容；只跳过该卡片，不影响后面的榜单。
             val cells = when (raw) {
                 is JSONArray -> raw
-                is String -> if (raw.isBlank()) continue else JSONArray(raw)
+                is String -> if (raw.isBlank()) continue else runCatching { JSONArray(raw) }.getOrNull() ?: continue
                 else -> continue
             }
             for (row in cells.objects()) {
